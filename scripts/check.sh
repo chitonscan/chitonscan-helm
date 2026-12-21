@@ -182,6 +182,59 @@ if grep -qF -- 'name: kube-token' <<<"$(helm template r "$chart" -f "$values" --
 else
   echo "contains: ingress and web mount no token"
 fi
+# Stop: the grace period of each role is the design's table: ingress 300, worker 24 h and five minutes, web and the
+# mirror the Kubernetes default.
+grace() { # grace ROLE: the terminationGracePeriodSeconds of the role's Deployment, or nothing
+  renderall | awk -v want="r-chitonscan-$1" '
+    /^---$/ { if (name == want) print g; name = ""; g = ""; kind = ""; next }
+    /^kind: / { kind = $2 }
+    kind == "Deployment" && /^  name: / && name == "" { name = $2 }
+    /terminationGracePeriodSeconds:/ { g = $2 }
+    END { if (name == want) print g }'
+}
+# expect_grace ROLE WANT...: the role's grace period is one of WANT (an empty one is the default).
+expect_grace() {
+  local role=$1 got want
+  shift
+  got=$(grace "$role")
+  for want in "$@"; do
+    if [ "$got" = "$want" ]; then
+      echo "contains: $role stops in '${got:-the default}'"
+      return
+    fi
+  done
+  echo "MISSING: $role stops in one of: $* (got '$got')"
+  fail=1
+}
+expect_grace ingress 300
+expect_grace worker 86700
+expect_grace web '' 30
+expect_grace mirror '' 30
+
+# Only a setup Job's own hook policy selects its pods: of the policies that name a pod by its role, the Job's own is the
+# only one for the role (the release's default deny selects the release's pods by its labels, and so no one role).
+policy_roles() { # one line for each policy: its name and the role its own podSelector names
+  renderall "${all_on[@]}" | awk '
+    function flush() { if (kind == "NetworkPolicy") print name, comp }
+    /^---$/ { flush(); kind = ""; name = ""; comp = "-"; sel = 0; next }
+    /^kind: / { kind = $2 }
+    /^  name: / && name == "" { name = $2 }
+    /^  podSelector:/ { sel = 1; next }
+    sel && /^  [a-z]/ { sel = 0 }
+    sel && /app.kubernetes.io\/component:/ { comp = $2 }
+    END { flush() }'
+}
+roles=$(policy_roles)
+for j in database bucket; do
+  n=$(grep -c " setup-$j\$" <<<"$roles" || true)
+  if [ "$n" = 1 ] && grep -qx "r-chitonscan-setup-$j setup-$j" <<<"$roles"; then
+    echo "contains: only its own hook policy selects the $j Job's pods"
+  else
+    echo "MISSING: only its own hook policy selects the $j Job's pods"
+    echo "$roles"
+    fail=1
+  fi
+done
 # A policy that is off needs none of its endpoints, and a host name in net.allow is the application's alone to enforce.
 if helm template r "$chart" -f "$values" --namespace ns --set networkPolicy.enabled=false \
   --set networkPolicy.gateway.peers=null --set networkPolicy.kubeAPI.peers=null \
