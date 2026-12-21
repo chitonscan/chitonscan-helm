@@ -14,7 +14,9 @@ helm lint "$chart" -f "$values" --strict
 
 # Everything the chart can render: both routing objects, and addresses and ranges in net.allow.
 all_on=(--set routing.httpRoute.enabled=true --set 'routing.httpRoute.parentRefs[0].name=gw'
-  --set routing.ingress.enabled=true --set 'config.net.allow={198.51.100.0/24,2001:db8::1}')
+  --set routing.ingress.enabled=true --set 'config.net.allow={198.51.100.0/24,2001:db8::1}'
+  --set setup.database.enabled=true --set setup.database.adminSecret=db-admin
+  --set setup.bucket.enabled=true --set setup.bucket.adminSecret=s3-admin)
 
 for v in 1.30.0 1.34.0; do
   echo "render for Kubernetes $v"
@@ -57,6 +59,11 @@ refuses 'networkPolicy.s3.peers' "no S3 peers" --set 'networkPolicy.s3.peers=nul
 refuses 'networkPolicy.kubeAPI.peers' "no API server peers" --set 'networkPolicy.kubeAPI.peers=null'
 refuses 'host.example.test' "a host name in net.allow while the policies are on" \
   --set 'config.net.allow={host.example.test}'
+refuses 'setup.database.adminSecret' "the database Job enabled without its Secret" --set setup.database.enabled=true
+refuses 'setup.bucket.adminSecret' "the bucket Job enabled without its Secret" --set setup.bucket.enabled=true
+refuses 'heldDays' "held days shorter than working days" --set setup.bucket.enabled=true \
+  --set setup.bucket.adminSecret=s3-admin --set setup.bucket.workingDays=5 --set setup.bucket.heldDays=2
+refuses 'setup' "an unknown setup key" --set setup.database.extra=1
 refuses 'networkPolicy.oidc.peers' "an OIDC issuer without peers" \
   --set 'config.oidc.issuer=https://idp.example.test' --set 'secrets.oidc=oidc'
 refuses 'networkPolicy.mirror.peers' "a mirror of your own without peers" --set 'mirror.url=https://mirror.example.test'
@@ -120,6 +127,51 @@ holds "$cost" "variables.oldAnnotations.all" "the admission policy refuses anoth
 holds "$cost" 'matches(' "the admission policy refuses a cost that is not a number"
 holds_line "$cost" '        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])' "the admission policy refuses owner references changed"
 holds_line "$cost" '        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])' "the admission policy refuses finalizers changed"
+# lacks TEXT NEEDLE WHAT: NEEDLE is not in TEXT.
+lacks() {
+  local text=$1 needle=$2 what=$3
+  if grep -qF -- "$needle" <<<"$text"; then
+    echo "PRESENT: $what"
+    fail=1
+  else
+    echo "contains: no $what"
+  fi
+}
+# The optional Jobs: each alone, so that what belongs to one is not seen in the other.
+withdb=(--set setup.database.enabled=true --set setup.database.adminSecret=db-admin --set setup.bucket.adminSecret=s3-admin)
+withbucket=(--set setup.bucket.enabled=true --set setup.bucket.adminSecret=s3-admin --set setup.database.adminSecret=db-admin)
+renderall() { helm template r "$chart" -f "$values" --namespace ns "$@"; }
+dbjob=$(renderall "${withdb[@]}" --show-only templates/setup.yaml)
+bucketjob=$(renderall "${withbucket[@]}" --show-only templates/setup.yaml)
+default=$(renderall)
+lacks "$default" 'setup-database' "database Job unless it is enabled"
+lacks "$default" 'setup-bucket' "bucket Job unless it is enabled"
+holds "$dbjob" 'secretName: db-admin' "the database Job mounts its administrative Secret"
+holds "$bucketjob" 'secretName: s3-admin' "the bucket Job mounts its administrative Secret"
+lacks "$bucketjob" 'db-admin' "database administrative Secret in the bucket Job"
+lacks "$dbjob" 's3-admin' "bucket administrative Secret in the database Job"
+for s in db-admin s3-admin; do
+  lacks "$(renderall "${all_on[@]}" | awk '/^# Source: /{src=$3} src !~ /setup.yaml$/')" "$s" "administrative Secret $s outside the setup Jobs"
+done
+holds "$dbjob" 'helm.sh/hook-weight: "-20"' "the database Job runs before the migrations Job"
+holds "$(renderall --show-only templates/migrate.yaml)" 'helm.sh/hook-weight: "0"' "the migrations Job's weight, which the database Job precedes"
+holds "$dbjob" '- --web-url-file=/etc/chitond/setup/web/url' "the database Job gives every role's connection string"
+holds "$dbjob" '- --migrate-url-file=/etc/chitond/setup/migrate/url' "the database Job gives the migrations role's connection string"
+holds "$bucketjob" '- --held-days=30' "the bucket Job passes its days"
+holds "$bucketjob" 'automountServiceAccountToken: false' "the setup Jobs mount no service account token"
+holds "$dbjob" 'cidr: 192.0.2.10/32' "the database Job reaches PostgreSQL"
+holds "$dbjob" '- {protocol: TCP, port: 5432}' "the database Job reaches PostgreSQL on its port"
+lacks "$dbjob" 'port: 8333' "S3 rule in the database Job's policy"
+holds "$bucketjob" '- {protocol: TCP, port: 8333}' "the bucket Job reaches S3 on its port"
+lacks "$bucketjob" 'cidr: 192.0.2.10/32' "PostgreSQL rule in the bucket Job's policy"
+holds "$dbjob" '- port: 53' "the database Job reaches DNS on port 53"
+holds "$dbjob" 'k8s-app: kube-dns' "the database Job reaches the cluster's DNS"
+holds "$bucketjob" '- port: 53' "the bucket Job reaches DNS on port 53"
+holds "$bucketjob" 'k8s-app: kube-dns' "the bucket Job reaches the cluster's DNS"
+holds "$dbjob" 'helm.sh/hook-weight: "-30"' "the policy is made before the Job"
+lacks "$(renderall "${withdb[@]}" --set networkPolicy.enabled=false --set networkPolicy.gateway.peers=null \
+  --set networkPolicy.kubeAPI.peers=null --set networkPolicy.postgres.peers=null --set networkPolicy.valkey.peers=null \
+  --set networkPolicy.s3.peers=null --show-only templates/setup.yaml)" 'kind: NetworkPolicy' "policy for a Job when the policies are off"
 holds "$routing" 'value: /metadefender' "/metadefender goes to ingress"
 holds "$routing" 'path: /v1' "/v1 goes to ingress in the Ingress too"
 holds "$rendered" '{path: pod-name, fieldRef: {fieldPath: metadata.name}}' "the worker's pod name is a file of the projected volume"

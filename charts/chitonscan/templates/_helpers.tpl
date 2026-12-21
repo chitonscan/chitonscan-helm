@@ -236,6 +236,14 @@ family. Call with the root context; it writes the ipBlock entries as peers. */}}
 {{- end -}}
 
 {{/* Refuse a network policy that is on without an endpoint it needs. */}}
+{{/* The held days of the bucket Job must be at least its working days, which chitond setup bucket also refuses. */}}
+{{- define "chitonscan.checkSetup" -}}
+{{- $b := .Values.setup.bucket -}}
+{{- if and $b.enabled (lt (int $b.heldDays) (int $b.workingDays)) -}}
+{{- fail (printf "setup.bucket.heldDays (%d) must be at least setup.bucket.workingDays (%d)" (int $b.heldDays) (int $b.workingDays)) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "chitonscan.checkPolicy" -}}
 {{- $np := .Values.networkPolicy -}}
 {{- if $np.enabled -}}

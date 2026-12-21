@@ -822,6 +822,86 @@
           }
         }
       }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "adminSecret": {
+              "type": "string"
+            }
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "properties": {
+              "adminSecret": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "adminSecret"
+            ]
+          }
+        },
+        "bucket": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "adminSecret": {
+              "type": "string"
+            },
+            "workingDays": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "heldDays": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "properties": {
+              "adminSecret": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "adminSecret"
+            ]
+          }
+        }
+      }
     }
   },
   "if": {

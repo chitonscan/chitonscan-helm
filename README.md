@@ -69,6 +69,26 @@ only its own Pod, matched by the pod name in the token, and only that annotation
 the Pod's `spec`, labels, owner references and finalizers must stay as they are.
 The worker finds its Pod's name and namespace in files of its projected volume, the name from the Downward API.
 
+## Optional setup Jobs
+
+For an operator who has no other way to provision the database and the bucket. Both are off by default, and each runs
+`chitond setup` as a hook before an install and before an upgrade.
+
+- `setup.database.enabled` creates the database and the four login roles, with the passwords in the four
+  `secrets.database.*` Secrets, as `chitond_migrate` owner of the database, or sets the password of a role that exists.
+  `setup.database.adminSecret` names a Secret with the key `url`: the connection string of a user that may create roles
+  and databases. It runs before the migrations Job.
+- `setup.bucket.enabled` writes the working bucket's lifecycle rules for `config.s3.url`, from the days in
+  `setup.bucket.workingDays` and `setup.bucket.heldDays`; the rules of the operator's own are kept.
+  `setup.bucket.adminSecret` names a Secret with the key `credentials`: an administrative key pair as JSON
+  (`accessKey`, `secretKey`). A CA named in `config.s3.url` must be mounted with `extraVolumes`, as for the roles.
+
+Each administrative Secret is mounted only in its own Job's pod, which mounts no service account token, and no running
+role has either. While the network policies are on, each Job has one of its own, made as a hook just before it: the
+database Job reaches PostgreSQL by `networkPolicy.postgres` and DNS, and the bucket Job reaches the S3 service by
+`networkPolicy.s3` and DNS, and nothing else. A Job's policy exists before its pod does, on an upgrade as well as an
+install, so that the default deny never leaves it waiting for a connection that cannot be made.
+
 ## Sizing
 
 Memory limits equal requests. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The

@@ -167,6 +167,19 @@ mirror:
 extraVolumes: []
 extraVolumeMounts: []
 
+# The optional Jobs for an operator who has no other way to provision the database and the bucket. Each runs
+# `chitond setup` as a hook before an install and before an upgrade, with the administrative credential of a Secret you
+# name, which only that Job's pod mounts. The database Job runs before the migrations Job.
+setup:
+  database:
+    enabled: false
+    adminSecret: ""   # key: url, the connection string of a user that may create roles and databases
+  bucket:
+    enabled: false
+    adminSecret: ""   # key: credentials, an administrative key pair as JSON (accessKey, secretKey)
+    workingDays: 2    # a working object expires after these days
+    heldDays: 30      # a held upload, and the backstop rule, after these
+
 # Network policies: default deny for the release's pods, then the rules of the system design's table. On by default,
 # and a missing rule is a connection that never answers, so each endpoint the chart cannot know is a value, and the
 # schema requires it. Each has peers, a list of NetworkPolicy peers (a podSelector and namespaceSelector for something
