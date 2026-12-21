@@ -170,7 +170,9 @@ spec:
                   name: kube-root-ca.crt
                   items: [{key: ca.crt, path: ca.crt}]
               - downwardAPI:
-                  items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]
+                  items:
+                    - {path: namespace, fieldRef: {fieldPath: metadata.namespace}}
+                    - {path: pod-name, fieldRef: {fieldPath: metadata.name}}
         - name: freshclam-config
           configMap:
             name: {{ include "chitonscan.fullname" . }}-freshclam

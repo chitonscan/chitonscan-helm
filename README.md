@@ -63,9 +63,10 @@ gateway's own policy objects.
 ## The pod-deletion cost
 
 The worker sets `controller.kubernetes.io/pod-deletion-cost` on its own Pod, so that a scale-down removes idle workers
-first. It is the only pod of the release that mounts a service account token. The chart grants it `get` and `patch` on
-pods, and a `ValidatingAdmissionPolicy` allows only its own Pod, matched by the pod name in the token, and only that
-annotation, with a whole number as its value.
+first. It is the only pod of the release that mounts a service account token. The chart grants it `patch` on
+pods, and nothing else, since it sends one merge patch and reads nothing first. A `ValidatingAdmissionPolicy` allows
+only its own Pod, matched by the pod name in the token, and only that annotation, with a whole number as its value.
+The worker finds its Pod's name and namespace in files of its projected volume, the name from the Downward API.
 
 ## Sizing
 

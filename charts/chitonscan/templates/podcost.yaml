@@ -1,5 +1,5 @@
 {{- /* The worker sets controller.kubernetes.io/pod-deletion-cost on its own Pod, and nothing else. Its token is the only
-one a pod of the release mounts. The Role lets it patch pods; the admission policy narrows that to its own Pod and to
+one a pod of the release mounts. The Role lets it patch pods, and nothing else (it reads nothing first); the admission policy narrows that to its own Pod and to
 that annotation. */ -}}
 {{- $fullname := include "chitonscan.fullname" . }}
 {{- $sa := printf "%s-worker" $fullname }}
@@ -13,7 +13,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get, patch]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
