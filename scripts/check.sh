@@ -12,9 +12,13 @@ crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/6e41066928e40c53fc
 
 helm lint "$chart" -f "$values" --strict
 
+# Everything the chart can render: both routing objects, and addresses and ranges in net.allow.
+all_on=(--set routing.httpRoute.enabled=true --set 'routing.httpRoute.parentRefs[0].name=gw'
+  --set routing.ingress.enabled=true --set 'config.net.allow={198.51.100.0/24,2001:db8::1}')
+
 for v in 1.30.0 1.34.0; do
   echo "render for Kubernetes $v"
-  helm template r "$chart" -f "$values" --namespace ns --kube-version "$v" |
+  helm template r "$chart" -f "$values" --namespace ns --kube-version "$v" "${all_on[@]}" |
     docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$v" \
       -schema-location default -schema-location "$crds" -
 done
@@ -46,6 +50,18 @@ refuses 'encryption' "no encryption Secret" --set 'secrets.encryption='
 refuses 'oidc' "an OIDC issuer without its Secret" --set 'config.oidc.issuer=https://idp.example.test'
 refuses "'nonsense' not allowed" "an unknown key" --set 'config.nonsense=1'
 refuses "'nonsense' not allowed" "an unknown top-level key" --set 'nonsense=1'
+refuses 'networkPolicy.gateway.peers' "no gateway peers" --set 'networkPolicy.gateway.peers=null'
+refuses 'networkPolicy.postgres.peers' "no PostgreSQL peers" --set 'networkPolicy.postgres.peers=null'
+refuses 'networkPolicy.valkey.peers' "no Valkey peers" --set 'networkPolicy.valkey.peers=null'
+refuses 'networkPolicy.s3.peers' "no S3 peers" --set 'networkPolicy.s3.peers=null'
+refuses 'networkPolicy.kubeAPI.peers' "no API server peers" --set 'networkPolicy.kubeAPI.peers=null'
+refuses 'host.example.test' "a host name in net.allow while the policies are on" \
+  --set 'config.net.allow={host.example.test}'
+refuses 'networkPolicy.oidc.peers' "an OIDC issuer without peers" \
+  --set 'config.oidc.issuer=https://idp.example.test' --set 'secrets.oidc=oidc'
+refuses 'networkPolicy.mirror.peers' "a mirror of your own without peers" --set 'mirror.url=https://mirror.example.test'
+refuses "'nonsense' not allowed" "an unknown network policy key" --set 'networkPolicy.nonsense=1'
+refuses 'routing.httpRoute.parentRefs' "an HTTPRoute with no parent" --set 'routing.httpRoute.enabled=true'
 refuses 'rar_command' "a RAR command with no volume" --set 'config.archive.rar_command=/opt/rar/rar'
 refuses 'rar_command' "a RAR command outside the mount" \
   --set 'config.archive.rar_command=/usr/bin/rar' --set 'rar.volume.emptyDir.sizeLimit=1Gi'
@@ -65,4 +81,48 @@ contains 'daily.c[vl]d' "clamd waits for daily, as a .cvd or a .cld"
 contains 'until freshclam --config-file' "freshclam fetches until one succeeds before it runs as a daemon"
 contains '{name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}' "freshclam trusts the mirror's issuer"
 contains '{name: TZ, value: UTC}' "clamd runs in UTC"
+
+# Network policies, the pod-deletion cost's permission and the routing.
+policies=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/networkpolicy.yaml)
+cost=$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/podcost.yaml)
+routing=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/routing.yaml)
+holds() {
+  local text=$1 needle=$2 what=$3
+  if grep -qF -- "$needle" <<<"$text"; then
+    echo "contains: $what"
+  else
+    echo "MISSING: $what"
+    fail=1
+  fi
+}
+holds "$policies" 'name: r-chitonscan-default-deny' "default deny for the release's pods"
+holds "$policies" '- {protocol: TCP, port: 6443}' "the worker reaches the API server on the port networkPolicy.kubeAPI gives"
+holds "$policies" '- 10.43.0.0/16' "the outside rules exclude the cluster's ranges"
+holds "$policies" '- 169.254.0.0/16' "the outside rules exclude the metadata and private ranges (net.deny)"
+holds "$policies" 'cidr: 198.51.100.0/24' "net.allow ranges are allowed outside"
+holds "$policies" 'cidr: 2001:db8::1/128' "a bare address in net.allow is written as a single-address range"
+holds "$cost" "'authentication.kubernetes.io/pod-name' in request.userInfo.extra" "the admission policy refuses a token with no pod name"
+holds "$cost" 'verbs: [get, patch]' "the worker may get and patch pods"
+holds "$cost" 'validationActions: [Deny]' "the admission policy denies"
+holds "$cost" "request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] == object.metadata.name" "the admission policy matches the token's pod name to the Pod's"
+holds "$cost" "variables.oldAnnotations.all" "the admission policy refuses another annotation removed"
+holds "$cost" 'matches(' "the admission policy refuses a cost that is not a number"
+holds "$routing" 'value: /metadefender' "/metadefender goes to ingress"
+holds "$routing" 'path: /v1' "/v1 goes to ingress in the Ingress too"
+holds "$rendered" '{name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}' "the worker mounts its token"
+if grep -qF -- 'name: kube-token' <<<"$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/roles.yaml)"; then
+  echo "TOKEN IN ingress OR web"
+  fail=1
+else
+  echo "contains: ingress and web mount no token"
+fi
+# A policy that is off needs none of its endpoints, and a host name in net.allow is the application's alone to enforce.
+if helm template r "$chart" -f "$values" --namespace ns --set networkPolicy.enabled=false \
+  --set networkPolicy.gateway.peers=null --set networkPolicy.kubeAPI.peers=null \
+  --set 'config.net.allow={host.example.test}' >/dev/null 2>&1; then
+  echo "renders: policies off, no endpoints, a host name in net.allow"
+else
+  echo "NOT RENDERED: policies off, no endpoints, a host name in net.allow"
+  fail=1
+fi
 exit $fail

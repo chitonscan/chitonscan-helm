@@ -1,0 +1,83 @@
+{{- /* The worker sets controller.kubernetes.io/pod-deletion-cost on its own Pod, and nothing else. Its token is the only
+one a pod of the release mounts. The Role lets it patch pods; the admission policy narrows that to its own Pod and to
+that annotation. */ -}}
+{{- $fullname := include "chitonscan.fullname" . }}
+{{- $sa := printf "%s-worker" $fullname }}
+{{- $key := "controller.kubernetes.io/pod-deletion-cost" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-pod-deletion-cost
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-pod-deletion-cost
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-pod-deletion-cost
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $fullname }}-{{ .Release.Namespace }}-pod-deletion-cost
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [pods]
+  # Only what the worker's ServiceAccount does is judged here.
+  matchConditions:
+    - name: from-the-worker
+      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace $sa | quote }}
+  variables:
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+        request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] == object.metadata.name
+      message: "the worker may change only its own Pod"
+    - expression: >-
+        object.spec == oldObject.spec &&
+        (has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {})
+      message: "the worker may change only an annotation"
+    - expression: {{ printf "variables.annotations.all(k, k == '%s' || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) && variables.oldAnnotations.all(k, k == '%s' || k in variables.annotations)" $key $key | quote }}
+      message: {{ printf "the worker may change only the annotation %s" $key | quote }}
+    - expression: {{ printf "!('%s' in variables.annotations) || variables.annotations['%s'].matches('^[0-9]{1,9}$')" $key $key | quote }}
+      message: "the pod-deletion cost is a whole number"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $fullname }}-{{ .Release.Namespace }}-pod-deletion-cost
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $fullname }}-{{ .Release.Namespace }}-pod-deletion-cost
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
