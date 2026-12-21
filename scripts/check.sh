@@ -7,7 +7,8 @@ chart=charts/chitonscan
 values=ci/values.yaml
 # kubeconform, pinned by digest.
 kubeconform=ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
-crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+# The CRD schemas, from a commit of the catalogue, not its main branch.
+crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/6e41066928e40c53fca051e347546547ec96bb43/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 helm lint "$chart" -f "$values" --strict
 
@@ -48,4 +49,20 @@ refuses "'nonsense' not allowed" "an unknown top-level key" --set 'nonsense=1'
 refuses 'rar_command' "a RAR command with no volume" --set 'config.archive.rar_command=/opt/rar/rar'
 refuses 'rar_command' "a RAR command outside the mount" \
   --set 'config.archive.rar_command=/usr/bin/rar' --set 'rar.volume.emptyDir.sizeLimit=1Gi'
+
+# What the rendered worker pod must contain.
+rendered=$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/worker.yaml)
+contains() {
+  if grep -qF -- "$1" <<<"$rendered"; then
+    echo "contains: $2"
+  else
+    echo "MISSING: $2"
+    fail=1
+  fi
+}
+contains 'main.c[vl]d' "clamd waits for main, as a .cvd or a .cld"
+contains 'daily.c[vl]d' "clamd waits for daily, as a .cvd or a .cld"
+contains 'until freshclam --config-file' "freshclam fetches until one succeeds before it runs as a daemon"
+contains '{name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}' "freshclam trusts the mirror's issuer"
+contains '{name: TZ, value: UTC}' "clamd runs in UTC"
 exit $fail

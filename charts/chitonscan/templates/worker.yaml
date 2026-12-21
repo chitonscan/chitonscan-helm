@@ -50,7 +50,14 @@ spec:
           image: {{ $clamav }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           restartPolicy: Always
-          command: [freshclam, --daemon, --foreground, --config-file=/etc/freshclam/freshclam.conf]
+          # The daemon's first fetch that fails, while the mirror is still syncing, is not tried again for a check's
+          # interval, two hours, so fetch until one succeeds and only then run the daemon.
+          command:
+            - sh
+            - -c
+            - |
+              until freshclam --config-file=/etc/freshclam/freshclam.conf; do sleep 15; done
+              exec freshclam --daemon --foreground --config-file=/etc/freshclam/freshclam.conf
           {{- if or (not .Values.mirror.url) .Values.mirror.ca.secretName }}
           # The one way freshclam has to trust a private CA; verification stays on.
           env:
@@ -69,12 +76,13 @@ spec:
           image: {{ $clamav }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           restartPolicy: Always
-          # clamd does not start without a database, so wait for freshclam's first.
+          # clamd does not start without a database. Wait for main and daily, each as a .cvd or a .cld, so that it
+          # does not start with one of them alone.
           command:
             - sh
             - -c
             - |
-              until ls /var/lib/clamav/*.cvd /var/lib/clamav/*.cld >/dev/null 2>&1; do sleep 2; done
+              until ls /var/lib/clamav/main.c[vl]d /var/lib/clamav/daily.c[vl]d >/dev/null 2>&1; do sleep 2; done
               exec clamd --foreground --config-file=/etc/clamd/clamd.conf
           env:
             - {name: TZ, value: UTC}
