@@ -1,0 +1,139 @@
+{{- include "chitonscan.checkPolicy" . -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $fullname := include "chitonscan.fullname" . }}
+{{- $web := include "chitonscan.rolePeer" (dict "root" . "role" "web") }}
+{{- $ingress := include "chitonscan.rolePeer" (dict "root" . "role" "ingress") }}
+{{- $worker := include "chitonscan.rolePeer" (dict "root" . "role" "worker") }}
+{{- $mirror := include "chitonscan.rolePeer" (dict "root" . "role" "mirror") }}
+{{- $dns := dict "to" $np.dns.peers "ports" (list (dict "protocol" "UDP" "port" 53) (dict "protocol" "TCP" "port" 53)) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "chitonscan.instanceLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+{{- /* One policy for each role: what it accepts, and what it may reach. */ -}}
+{{- $roles := list "ingress" "web" "worker" "migrate" }}
+{{- if not .Values.mirror.url }}{{ $roles = append $roles "mirror" }}{{ end }}
+{{- range $role := $roles }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-{{ $role }}
+  labels:
+    {{- include "chitonscan.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- if or (eq $role "ingress") (eq $role "web") }}
+    # The gateway.
+    - from:
+        {{- toYaml $np.gateway.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- end }}
+    {{- if has $role (list "ingress" "web" "worker") }}
+    # Prometheus, and web, which reads each role's /status.
+    {{- with $np.monitoring.peers }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 9090}
+    {{- end }}
+    - from:
+        {{- $web | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 9090}
+    {{- end }}
+    {{- if eq $role "ingress" }}
+    {{- with $np.keda.peers }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 9090}
+    {{- end }}
+    {{- end }}
+    {{- if eq $role "mirror" }}
+    - from:
+        {{- $worker | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8443}
+    {{- end }}
+  egress:
+    - {{- toYaml $dns | nindent 6 }}
+    {{- if has $role (list "ingress" "web" "worker" "migrate") }}
+    - to:
+        {{- toYaml $np.postgres.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $np.postgres.port }}}
+    {{- end }}
+    {{- if has $role (list "ingress" "web" "worker") }}
+    - to:
+        {{- toYaml $np.valkey.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $np.valkey.port }}}
+    - to:
+        {{- toYaml $np.s3.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $np.s3.port }}}
+    {{- end }}
+    {{- if and (eq $role "web") $.Values.config.oidc.issuer }}
+    - to:
+        {{- toYaml $np.oidc.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $np.oidc.port }}}
+    {{- end }}
+    {{- if eq $role "web" }}
+    # The status page reads ingress's and a worker's /status.
+    - to:
+        {{- $ingress | nindent 8 }}
+        {{- $worker | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 9090}
+    {{- end }}
+    {{- if eq $role "worker" }}
+    # The signature mirror: the chart's own, or one of the operator's.
+    - to:
+        {{- if $.Values.mirror.url }}
+        {{- toYaml $np.mirror.peers | nindent 8 }}
+        {{- else }}
+        {{- $mirror | nindent 8 }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ if $.Values.mirror.url }}{{ $np.mirror.port }}{{ else }}8443{{ end }}}
+    # The API server, for the pod-deletion cost on the worker's own Pod.
+    - to:
+        {{- toYaml $np.kubeAPI.peers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $np.kubeAPI.port }}}
+    # Artefact hosts and callback receivers: outside the cluster, on the ports the netguard allows.
+    - to:
+        {{- include "chitonscan.outside" $ | nindent 8 }}
+        {{- range $a := $.Values.config.net.allow }}
+        - ipBlock:
+            cidr: {{ if contains "/" $a }}{{ $a }}{{ else if contains ":" $a }}{{ $a }}/128{{ else }}{{ $a }}/32{{ end }}
+        {{- end }}
+      ports:
+        {{- range $.Values.config.net.egress_ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- if eq $role "mirror" }}
+    # The ClamAV CDN.
+    - to:
+        {{- include "chitonscan.outside" $ | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+{{- end }}
+{{- end }}

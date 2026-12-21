@@ -35,6 +35,40 @@ The chart creates one Secret, `<release>-initial-admin`, with the default admini
 install only; the notes say how to read it. `application` holds the initial application configuration, which the
 migrations Job writes with `chitond config apply`.
 
+## Network policies
+
+On by default: default deny for the release's pods, then the rules of the system design's table. Each endpoint the chart
+cannot know is a value with `peers`, a list of NetworkPolicy peers (a `podSelector` and `namespaceSelector` for
+something in the cluster, an `ipBlock` for something outside it), and its `port`, and is required while the policies
+are on: `networkPolicy.gateway`, `postgres`, `valkey`, `s3` and `kubeAPI`; `oidc` when `config.oidc.issuer` is set; and
+`mirror` when `mirror.url` is set. `monitoring` and `keda` are optional. The API server's address, and the port a policy
+reaches it on, differ by cluster, so `kubeAPI` has no default; many clusters need the port of the endpoint behind the
+`kubernetes` Service, such as 6443, not 443.
+
+The worker's rule to the outside is everything except `config.net.cluster_ranges` and `config.net.deny`, on
+`config.net.egress_ports`, plus the addresses and ranges in `config.net.allow`. A policy cannot name a host, so while the
+policies are on a host name there is refused, naming it, and fetches to it would otherwise hang: give its address
+range. With the policies off, only the application enforces `net.allow`. The signature mirror's rule to the ClamAV CDN is built the same way, on
+port 443. The kubelet's probes need the cluster's network plug-in to let a node reach its own pods, which most do.
+
+Set `networkPolicy.enabled` to `false` to install no policies.
+
+## Routing
+
+Set `routing.httpRoute.enabled` (with `parentRefs`) or `routing.ingress.enabled`. Either sends `/v1` and
+`/metadefender` to ingress and everything else to web, for the host of `config.web.public_url`. The backends speak
+TLS, which the gateway or ingress controller must be told: an annotation of `routing.ingress.annotations`, or the
+gateway's own policy objects.
+
+## The pod-deletion cost
+
+The worker sets `controller.kubernetes.io/pod-deletion-cost` on its own Pod, so that a scale-down removes idle workers
+first. It is the only pod of the release that mounts a service account token. The chart grants it `patch` on
+pods, and nothing else, since it sends one merge patch and reads nothing first. A `ValidatingAdmissionPolicy` allows
+only its own Pod, matched by the pod name in the token, and only that annotation, with a whole number as its value;
+the Pod's `spec`, labels, owner references and finalizers must stay as they are.
+The worker finds its Pod's name and namespace in files of its projected volume, the name from the Downward API.
+
 ## Sizing
 
 Memory limits equal requests. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The
@@ -44,8 +78,9 @@ inspector's scratch is 12 GiB for each slot. Set `worker.resources.chitond`, `wo
 
 ## Checks
 
-`scripts/check.sh` lints the chart, renders it for Kubernetes 1.30 and 1.34 and checks the result against their
-schemas, and checks that each missing or wrong value is refused by name. It needs `helm` and `docker`.
+`scripts/check.sh` lints the chart, renders it for Kubernetes 1.30 and 1.34 with every optional object on and checks
+the result against their schemas, checks that each missing or wrong value is refused by name, and checks what the
+network policies, the pod-deletion cost's permission and the routing must contain. It needs `helm` and `docker`.
 
 ## Licence
 

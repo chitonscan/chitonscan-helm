@@ -1,0 +1,62 @@
+{{- $host := (urlParse .Values.config.web.public_url).hostname }}
+{{- $fullname := include "chitonscan.fullname" . }}
+{{- $ingressSvc := include "chitonscan.svc" (dict "root" . "role" "ingress") }}
+{{- $webSvc := include "chitonscan.svc" (dict "root" . "role" "web") }}
+{{- if .Values.routing.httpRoute.enabled }}
+{{- if not .Values.routing.httpRoute.parentRefs }}{{ fail "routing.httpRoute.parentRefs is required while routing.httpRoute.enabled is true" }}{{ end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+  {{- with .Values.routing.httpRoute.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.routing.httpRoute.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $host }}
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /v1}
+        - path: {type: PathPrefix, value: /metadefender}
+      backendRefs:
+        - {name: {{ $ingressSvc }}, port: 8080}
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - {name: {{ $webSvc }}, port: 8080}
+{{- end }}
+{{- if .Values.routing.ingress.enabled }}
+{{- if .Values.routing.httpRoute.enabled }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+  {{- with .Values.routing.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.routing.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.routing.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - {path: /v1, pathType: Prefix, backend: {service: {name: {{ $ingressSvc }}, port: {number: 8080}}}}
+          - {path: /metadefender, pathType: Prefix, backend: {service: {name: {{ $ingressSvc }}, port: {number: 8080}}}}
+          - {path: /, pathType: Prefix, backend: {service: {name: {{ $webSvc }}, port: {number: 8080}}}}
+{{- end }}

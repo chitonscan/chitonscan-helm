@@ -148,6 +148,8 @@ spec:
             - {name: clamd-socket, mountPath: /run/clamd}
             - {name: inspector-socket, mountPath: /run/inspector}
             - {name: databases, mountPath: /var/lib/clamav}
+            # The pod-deletion cost's token: the only one a pod of the release mounts.
+            - {name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
             {{- with $v.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -160,6 +162,17 @@ spec:
         - {name: inspector-socket, emptyDir: {sizeLimit: 1Mi}}
         - {name: databases, emptyDir: {sizeLimit: {{ $v.databaseSize }}}}
         - {name: scratch, emptyDir: {sizeLimit: {{ include "chitonscan.scratchSize" . }}}}
+        - name: kube-token
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - {path: namespace, fieldRef: {fieldPath: metadata.namespace}}
+                    - {path: pod-name, fieldRef: {fieldPath: metadata.name}}
         - name: freshclam-config
           configMap:
             name: {{ include "chitonscan.fullname" . }}-freshclam

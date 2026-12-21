@@ -166,3 +166,40 @@ mirror:
 # Volumes and mounts added to every chitond container, for the CA files that config names.
 extraVolumes: []
 extraVolumeMounts: []
+
+# Network policies: default deny for the release's pods, then the rules of the system design's table. On by default,
+# and a missing rule is a connection that never answers, so each endpoint the chart cannot know is a value, and the
+# schema requires it. Each has peers, a list of NetworkPolicy peers (a podSelector and namespaceSelector for something
+# in the cluster, or an ipBlock for something outside it), and its port. required: gateway, postgres, valkey, s3 and
+# kubeAPI; oidc when config.oidc.issuer is set; mirror when mirror.url is set.
+networkPolicy:
+  enabled: true
+  gateway: {peers: []}          # the gateway or ingress controller, to :8080
+  monitoring: {peers: []}       # Prometheus, to :9090; optional
+  keda: {peers: []}             # KEDA, to ingress :9090; optional
+  postgres: {peers: [], port: 5432}
+  valkey: {peers: [], port: 6379}
+  s3: {peers: [], port: 443}
+  oidc: {peers: [], port: 443}
+  mirror: {peers: [], port: 8443}   # a mirror of your own (mirror.url)
+  # The API server's address, and how a policy reaches it (its own address, or the endpoint behind the kubernetes
+  # Service, and that port), differ by cluster, so there is no default.
+  kubeAPI: {peers: [], port: 443}
+  dns:
+    peers:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+        podSelector: {matchLabels: {k8s-app: kube-dns}}
+
+# Routing: one host, the host of config.web.public_url. /v1 and /metadefender go to ingress and the rest to web. The
+# operator enables one of the two. TLS to the backends, which the gateway or controller needs to be told, is theirs:
+# Ingress annotations here, or the gateway's own policy objects.
+routing:
+  httpRoute:
+    enabled: false
+    parentRefs: []          # required when enabled
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    tls: []
