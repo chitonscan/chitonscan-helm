@@ -1,0 +1,105 @@
+{{- /* Ingress and web: one container, two ports, both over TLS. */ -}}
+{{- range $role := list "ingress" "web" }}
+{{- $v := index $.Values $role }}
+{{- $name := printf "%s-%s" (include "chitonscan.fullname" $) $role }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "chitonscan.deploymentFile" (dict "root" $) | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ default 30 $v.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "chitonscan.podSecurity" $ | nindent 8 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: chitond
+          image: {{ include "chitonscan.image" (dict "root" $ "image" $.Values.images.chitond) }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          env:
+            - {name: CHITOND_ROLE, value: {{ $role }}}
+            - {name: CHITOND_CONFIG, value: /etc/chitond/config/config.yaml}
+          ports:
+            - {name: https, containerPort: 8080}
+            - {name: ops, containerPort: 9090}
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops, scheme: HTTPS}
+          startupProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" $ | nindent 12 }}
+          volumeMounts:
+            {{- include "chitonscan.roleMounts" (dict "root" $ "role" $role) | nindent 12 }}
+      volumes:
+        {{- include "chitonscan.roleVolumes" (dict "root" $ "role" $role) | nindent 8 }}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  selector:
+    {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 4 }}
+  ports:
+    - {name: https, port: 8080, targetPort: https}
+    - {name: ops, port: 9090, targetPort: ops}
+{{- if eq $role "ingress" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" $ | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 6 }}
+{{- end }}
+{{- end }}

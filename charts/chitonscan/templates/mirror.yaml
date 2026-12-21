@@ -1,0 +1,114 @@
+{{- if not .Values.mirror.url }}
+{{- $name := printf "%s-mirror" (include "chitonscan.fullname" .) }}
+{{- $sel := dict "root" . "role" "mirror" }}
+{{- $v := .Values.mirror }}
+{{- $image := include "chitonscan.image" (dict "root" . "image" .Values.images.mirror) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $v.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $v.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mirror
+spec:
+  replicas: 1
+  # The volume is ReadWriteOnce: the old pod must be gone before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chitonscan.selector" $sel | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "chitonscan.podSecurity" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: mirror-update
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: [mirror-update]
+          env:
+            - {name: MIRROR_INTERVAL, value: {{ $v.interval | quote }}}
+          resources:
+            {{- toYaml $v.resources.update | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+        - name: mirror-serve
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: [mirror-serve]
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            tcpSocket: {port: https}
+          livenessProbe:
+            tcpSocket: {port: https}
+          resources:
+            {{- toYaml $v.resources.serve | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}
+        - name: tls
+          secret:
+            secretName: {{ include "chitonscan.tlsSecret" $sel }}
+        - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mirror
+spec:
+  selector:
+    {{- include "chitonscan.selector" $sel | nindent 4 }}
+  ports:
+    - {name: https, port: 8443, targetPort: https}
+{{- end }}

@@ -1,0 +1,107 @@
+{{- /* Hook objects, made before an install and before an upgrade, in this order: the files, then the Job. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chitonscan.fullname" . }}-migrate-config
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+data:
+  config.yaml: |
+    {{- include "chitonscan.deploymentFile" (dict "root" .) | nindent 4 }}
+{{- if not .Values.applicationExistingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "chitonscan.fullname" . }}-apply
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+stringData:
+  apply.yaml: |
+    {{- if .Values.application }}
+    {{- toYaml .Values.application | nindent 4 }}
+    {{- else }}
+    settings: {}
+    {{- end }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "chitonscan.fullname" . }}-migrate
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        {{- include "chitonscan.selector" (dict "root" . "role" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "chitonscan.podSecurity" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $env := list (dict "name" "CHITOND_ROLE" "value" "migrate") (dict "name" "CHITOND_CONFIG" "value" "/etc/chitond/config/config.yaml") }}
+      {{- $mounts := `
+- {name: config, mountPath: /etc/chitond/config, readOnly: true}
+- {name: database, mountPath: /etc/chitond/secrets/database, readOnly: true}
+- {name: encryption, mountPath: /etc/chitond/secrets/encryption, readOnly: true}
+- {name: apply, mountPath: /etc/chitond/apply, readOnly: true}
+- {name: tmp, mountPath: /tmp}` }}
+      initContainers:
+        - name: migrate
+          image: {{ include "chitonscan.image" (dict "root" . "image" .Values.images.chitond) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [migrate]
+          env:
+            {{- toYaml $env | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- $mounts | nindent 12 }}
+      containers:
+        - name: apply
+          image: {{ include "chitonscan.image" (dict "root" . "image" .Values.images.chitond) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [config, apply, /etc/chitond/apply/apply.yaml]
+          env:
+            {{- toYaml $env | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- $mounts | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "chitonscan.fullname" . }}-migrate-config
+        - name: database
+          secret:
+            secretName: {{ .Values.secrets.database.migrate }}
+            items: [{key: url, path: url}]
+        - name: encryption
+          secret:
+            secretName: {{ .Values.secrets.encryption }}
+            items: [{key: keys, path: keys}]
+        - name: apply
+          secret:
+            secretName: {{ .Values.applicationExistingSecret | default (printf "%s-apply" (include "chitonscan.fullname" .)) }}
+            items: [{key: apply.yaml, path: apply.yaml}]
+        - {name: tmp, emptyDir: {sizeLimit: 64Mi}}

@@ -1,0 +1,227 @@
+{{- $name := printf "%s-worker" (include "chitonscan.fullname" .) }}
+{{- $v := .Values.worker }}
+{{- $chitond := include "chitonscan.image" (dict "root" . "image" .Values.images.chitond) }}
+{{- $clamav := include "chitonscan.clamav" . }}
+{{- $sel := dict "root" . "role" "worker" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chitonscan.selector" $sel | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "chitonscan.deploymentFile" (dict "root" .) | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "chitonscan.podSecurity" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # Writes clamd's configuration from the database's settings.
+        - name: clamd-config
+          image: {{ $chitond }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [clamd-config]
+          env:
+            - {name: CHITOND_ROLE, value: worker}
+            - {name: CHITOND_CONFIG, value: /etc/chitond/config/config.yaml}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- include "chitonscan.roleMounts" $sel | nindent 12 }}
+            - {name: clamd-config, mountPath: /etc/clamd}
+        # The three sidecars are restartable init containers: up before the worker, and up until it has exited.
+        - name: freshclam
+          image: {{ $clamav }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          # The daemon's first fetch that fails, while the mirror is still syncing, is not tried again for a check's
+          # interval, two hours, so fetch until one succeeds and only then run the daemon.
+          command:
+            - sh
+            - -c
+            - |
+              until freshclam --config-file=/etc/freshclam/freshclam.conf; do sleep 15; done
+              exec freshclam --daemon --foreground --config-file=/etc/freshclam/freshclam.conf
+          {{- if or (not .Values.mirror.url) .Values.mirror.ca.secretName }}
+          # The one way freshclam has to trust a private CA; verification stays on.
+          env:
+            - {name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}
+          {{- end }}
+          resources:
+            {{- toYaml $v.resources.freshclam | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: freshclam-config, mountPath: /etc/freshclam, readOnly: true}
+            - {name: mirror-ca, mountPath: /etc/mirror-ca, readOnly: true}
+            - {name: databases, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+        - name: clamd
+          image: {{ $clamav }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          # clamd does not start without a database. Wait for main and daily, each as a .cvd or a .cld, so that it
+          # does not start with one of them alone.
+          command:
+            - sh
+            - -c
+            - |
+              until ls /var/lib/clamav/main.c[vl]d /var/lib/clamav/daily.c[vl]d >/dev/null 2>&1; do sleep 2; done
+              exec clamd --foreground --config-file=/etc/clamd/clamd.conf
+          env:
+            - {name: TZ, value: UTC}
+          resources:
+            {{- toYaml $v.resources.clamd | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: clamd-config, mountPath: /etc/clamd, readOnly: true}
+            - {name: clamd-socket, mountPath: /run/clamd}
+            - {name: databases, mountPath: /var/lib/clamav}
+            - {name: clamd-tmp, mountPath: /tmp}
+        - name: inspector
+          image: {{ include "chitonscan.image" (dict "root" . "image" .Values.images.inspector) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          args: [inspect]
+          resources:
+            {{- if $v.resources.inspector }}
+            {{- toYaml $v.resources.inspector | nindent 12 }}
+            {{- else }}
+            requests: {cpu: 250m, memory: {{ include "chitonscan.inspectorMemory" . }}}
+            limits: {memory: {{ include "chitonscan.inspectorMemory" . }}}
+            {{- end }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: inspector-socket, mountPath: /run/inspector}
+            - {name: scratch, mountPath: /work}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.config.archive.rar_command }}
+            - {name: rar, mountPath: {{ .Values.rar.mountPath }}, readOnly: true}
+            {{- end }}
+      containers:
+        - name: chitond
+          image: {{ $chitond }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - {name: CHITOND_ROLE, value: worker}
+            - {name: CHITOND_CONFIG, value: /etc/chitond/config/config.yaml}
+          ports:
+            - {name: ops, containerPort: 9090}
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops, scheme: HTTPS}
+          startupProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- if $v.resources.chitond }}
+            {{- toYaml $v.resources.chitond | nindent 12 }}
+            {{- else }}
+            requests: {cpu: 500m, memory: {{ include "chitonscan.workerMemory" . }}}
+            limits: {memory: {{ include "chitonscan.workerMemory" . }}}
+            {{- end }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- include "chitonscan.roleMounts" $sel | nindent 12 }}
+            - {name: clamd-config, mountPath: /etc/clamd, readOnly: true}
+            - {name: clamd-socket, mountPath: /run/clamd}
+            - {name: inspector-socket, mountPath: /run/inspector}
+            - {name: databases, mountPath: /var/lib/clamav}
+            {{- with $v.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- include "chitonscan.roleVolumes" $sel | nindent 8 }}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+        - {name: clamd-tmp, emptyDir: {sizeLimit: {{ $v.tmpSize }}}}
+        - {name: clamd-config, emptyDir: {sizeLimit: 10Mi}}
+        - {name: clamd-socket, emptyDir: {sizeLimit: 1Mi}}
+        - {name: inspector-socket, emptyDir: {sizeLimit: 1Mi}}
+        - {name: databases, emptyDir: {sizeLimit: {{ $v.databaseSize }}}}
+        - {name: scratch, emptyDir: {sizeLimit: {{ include "chitonscan.scratchSize" . }}}}
+        - name: freshclam-config
+          configMap:
+            name: {{ include "chitonscan.fullname" . }}-freshclam
+        - name: mirror-ca
+          {{- if .Values.mirror.url }}
+          {{- if .Values.mirror.ca.secretName }}
+          secret:
+            secretName: {{ .Values.mirror.ca.secretName }}
+            items: [{key: {{ .Values.mirror.ca.key }}, path: ca.crt}]
+          {{- else }}
+          emptyDir: {sizeLimit: 1Mi}
+          {{- end }}
+          {{- else }}
+          secret:
+            secretName: {{ include "chitonscan.tlsSecret" (dict "root" . "role" "mirror") }}
+            items: [{key: ca.crt, path: ca.crt}]
+          {{- end }}
+        {{- if .Values.config.archive.rar_command }}
+        - name: rar
+          {{- toYaml .Values.rar.volume | nindent 10 }}
+        {{- end }}
+        {{- with $v.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  selector:
+    {{- include "chitonscan.selector" $sel | nindent 4 }}
+  ports:
+    - {name: ops, port: 9090, targetPort: ops}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" $sel | nindent 6 }}

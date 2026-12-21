@@ -1,0 +1,15 @@
+# Values for the chart's own checks: the required ones, with placeholders.
+images:
+  clamav: {repository: docker.io/clamav/clamav, tag: "1.5"}
+config:
+  valkey: {address: valkey.example.svc:6379}
+  s3: {url: "https://s3.example.svc/bucket"}
+  web: {public_url: "https://scan.example.test"}
+  net: {cluster_ranges: [10.42.0.0/16, 10.43.0.0/16]}
+secrets:
+  database: {ingress: db-ingress, worker: db-worker, web: db-web, migrate: db-migrate}
+  valkey: {ingress: vk-ingress, worker: vk-worker, web: vk-web}
+  encryption: encryption
+  s3: s3
+tls:
+  issuerRef: {name: issuer}

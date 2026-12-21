@@ -1,0 +1,10 @@
+# Weekly, as one pull request: the actions the workflows run with the repository's token.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
