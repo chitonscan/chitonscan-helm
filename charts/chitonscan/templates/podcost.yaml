@@ -63,6 +63,13 @@ spec:
         object.spec == oldObject.spec &&
         (has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {})
       message: "the worker may change only an annotation"
+    # Not the whole of metadata, which the API server changes on every patch (managedFields).
+    - expression: >-
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])
+      message: "the worker may not change the owners of its Pod"
+    - expression: >-
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])
+      message: "the worker may not change the finalizers of its Pod"
     - expression: {{ printf "variables.annotations.all(k, k == '%s' || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) && variables.oldAnnotations.all(k, k == '%s' || k in variables.annotations)" $key $key | quote }}
       message: {{ printf "the worker may change only the annotation %s" $key | quote }}
     - expression: {{ printf "!('%s' in variables.annotations) || variables.annotations['%s'].matches('^[0-9]{1,9}$')" $key $key | quote }}

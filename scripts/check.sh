@@ -86,6 +86,17 @@ contains '{name: TZ, value: UTC}' "clamd runs in UTC"
 policies=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/networkpolicy.yaml)
 cost=$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/podcost.yaml)
 routing=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/routing.yaml)
+# holds_line TEXT LINE WHAT: the whole line, indentation included, is in TEXT, so that a clause added to it is seen.
+holds_line() {
+  local text=$1 line=$2 what=$3
+  if grep -qxF -- "$line" <<<"$text"; then
+    echo "contains: $what"
+  else
+    echo "MISSING: $what"
+    fail=1
+  fi
+}
+
 holds() {
   local text=$1 needle=$2 what=$3
   if grep -qF -- "$needle" <<<"$text"; then
@@ -107,6 +118,8 @@ holds "$cost" 'validationActions: [Deny]' "the admission policy denies"
 holds "$cost" "request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] == object.metadata.name" "the admission policy matches the token's pod name to the Pod's"
 holds "$cost" "variables.oldAnnotations.all" "the admission policy refuses another annotation removed"
 holds "$cost" 'matches(' "the admission policy refuses a cost that is not a number"
+holds_line "$cost" '        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])' "the admission policy refuses owner references changed"
+holds_line "$cost" '        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])' "the admission policy refuses finalizers changed"
 holds "$routing" 'value: /metadefender' "/metadefender goes to ingress"
 holds "$routing" 'path: /v1' "/v1 goes to ingress in the Ingress too"
 holds "$rendered" '{path: pod-name, fieldRef: {fieldPath: metadata.name}}' "the worker's pod name is a file of the projected volume"
