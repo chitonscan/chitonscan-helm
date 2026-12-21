@@ -1,0 +1,24 @@
+{{- include "chitonscan.checkRar" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chitonscan.fullname" . }}-config
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "chitonscan.deploymentFile" (dict "root" .) | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chitonscan.fullname" . }}-freshclam
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+data:
+  freshclam.conf: |
+    DatabaseDirectory /var/lib/clamav
+    PrivateMirror {{ include "chitonscan.mirrorURL" . }}
+    ScriptedUpdates no
+    Checks 12
+    Foreground yes

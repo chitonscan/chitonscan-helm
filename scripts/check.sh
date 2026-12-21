@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# The chart's checks: lint, a render for the oldest and the newest Kubernetes it supports checked against their
+# schemas, and the refusals a missing or wrong value must give. Needs helm and docker.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+chart=charts/chitonscan
+values=ci/values.yaml
+# kubeconform, pinned by digest.
+kubeconform=ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+
+helm lint "$chart" -f "$values" --strict
+
+for v in 1.30.0 1.34.0; do
+  echo "render for Kubernetes $v"
+  helm template r "$chart" -f "$values" --namespace ns --kube-version "$v" |
+    docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$v" \
+      -schema-location default -schema-location "$crds" -
+done
+
+# refuses NAME ARGS...: helm template with ARGS must fail, naming WHAT.
+fail=0
+refuses() {
+  local what=$1 name=$2
+  shift 2
+  if out=$(helm template r "$chart" -f "$values" --namespace ns "$@" 2>&1); then
+    echo "NOT REFUSED: $name"
+    fail=1
+  elif ! grep -q -- "$what" <<<"$out"; then
+    echo "REFUSED WITHOUT NAMING $what: $name"
+    echo "$out" | head -5
+    fail=1
+  else
+    echo "refused: $name"
+  fi
+}
+refuses 'cluster_ranges' "no cluster ranges" --set 'config.net.cluster_ranges=null'
+refuses 'valkey' "no Valkey address" --set 'config.valkey.address='
+refuses 'public_url' "no public URL" --set 'config.web.public_url='
+refuses 'images.clamav.repository' "no ClamAV image" --set 'images.clamav.repository='
+refuses 'needs a tag or a digest' "no ClamAV tag or digest" --set 'images.clamav.tag='
+refuses 'issuerRef' "no issuer" --set 'tls.issuerRef.name='
+refuses 'migrate' "no migrations Secret" --set 'secrets.database.migrate='
+refuses 'encryption' "no encryption Secret" --set 'secrets.encryption='
+refuses 'oidc' "an OIDC issuer without its Secret" --set 'config.oidc.issuer=https://idp.example.test'
+refuses "'nonsense' not allowed" "an unknown key" --set 'config.nonsense=1'
+refuses "'nonsense' not allowed" "an unknown top-level key" --set 'nonsense=1'
+refuses 'rar_command' "a RAR command with no volume" --set 'config.archive.rar_command=/opt/rar/rar'
+refuses 'rar_command' "a RAR command outside the mount" \
+  --set 'config.archive.rar_command=/usr/bin/rar' --set 'rar.volume.emptyDir.sizeLimit=1Gi'
+exit $fail

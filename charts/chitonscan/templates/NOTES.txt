@@ -1,0 +1,12 @@
+ChitonScan {{ .Chart.AppVersion }} is installed as {{ .Release.Name }}. It needs Kubernetes 1.30 or later: 1.30 is the
+first release in which ValidatingAdmissionPolicy is stable, and native sidecars are enabled by default from 1.29.
+
+The default administrator is `admin`. On a new installation its password is in the Secret {{ .Release.Name }}-initial-admin:
+
+  kubectl --namespace {{ .Release.Namespace }} get secret {{ .Release.Name }}-initial-admin -o jsonpath='{.data.password}' | base64 -d
+
+Sign in, change it, enrol a second factor, then delete the Secret. Helm never changes or deletes it, and
+`helm uninstall` leaves it.
+
+A worker that is told to stop finishes the tasks it is running first, for up to {{ .Values.worker.terminationGracePeriodSeconds }} seconds, so a
+node drain can wait that long for a busy worker.

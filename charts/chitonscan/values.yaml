@@ -1,0 +1,168 @@
+# Values of the chitonscan chart. Required values have no default and are marked "required"; values.schema.json
+# refuses an install without them, and an unknown key.
+
+# Images. A tag defaults to the chart's appVersion, never "latest"; a digest, when set, is added to the tag.
+images:
+  chitond: {repository: ghcr.io/chitonscan/chitond, tag: "", digest: ""}
+  inspector: {repository: ghcr.io/chitonscan/inspector, tag: "", digest: ""}
+  mirror: {repository: ghcr.io/chitonscan/mirror, tag: "", digest: ""}
+  # ClamAV's image, which runs clamd and freshclam. required: pin it.
+  clamav: {repository: "", tag: "", digest: ""}
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The deployment file every role reads (see the system design's Configuration page for each key). The chart fills in
+# the keys that name its own files: database, encryption, valkey.password_file, s3.credentials_file, tls,
+# oidc.client_secret_file, admin and the web status URLs.
+config:
+  valkey:
+    address: ""        # required, host:port
+    tls: true
+    ca: ""             # a file the operator mounts with extraVolumes
+  s3:
+    url: ""            # required, http(s)://host[:port]/bucket[/prefix]
+  web:
+    public_url: ""     # required
+    trusted_proxies: []
+  net:
+    cluster_ranges: [] # required: the cluster's pod and service ranges
+    # The default net.deny, written out so that the network policies can be built from the same list.
+    deny:
+      - 0.0.0.0/8
+      - 127.0.0.0/8
+      - 169.254.0.0/16
+      - 224.0.0.0/4
+      - 255.255.255.255/32
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - ::/128
+      - ::1/128
+      - fe80::/10
+      - ff00::/8
+      - fc00::/7
+      - 64:ff9b::/96
+      - 64:ff9b:1::/48
+      - 2002::/16
+      - ::ffff:0.0.0.0/104
+      - ::ffff:127.0.0.0/104
+      - ::ffff:169.254.0.0/112
+      - ::ffff:224.0.0.0/100
+      - ::ffff:255.255.255.255/128
+      - ::ffff:10.0.0.0/104
+      - ::ffff:172.16.0.0/108
+      - ::ffff:192.168.0.0/112
+      - ::ffff:100.64.0.0/106
+    allow: []
+    allowed_hosts: []
+    egress_ports: [80, 443, 8080, 8081, 8082, 8443]
+    allow_http: false
+    allow_ip_literals: false
+    ca: ""
+  oidc:
+    issuer: ""
+    client_id: ""
+    groups_claim: ""
+  archive:
+    rar_command: ""    # a path under rar.mountPath
+  worker:
+    slots: 2
+    walk_checks: 4
+  ingress:
+    uploads_max: 32
+  log:
+    level: info
+
+# The initial values of the application configuration, written by the migrations Job with `chitond config apply`
+# (settings and storage_locations, as the apply file has them). It sets only what is not already set. It may hold
+# storage credentials, so the chart keeps it in a Secret. Or name a Secret of your own that has the key apply.yaml.
+application: {}
+applicationExistingSecret: ""
+
+# The Secrets the operator creates; each is the name of a Secret. required unless said.
+secrets:
+  database: {ingress: "", worker: "", web: "", migrate: ""}   # key: url
+  valkey: {ingress: "", worker: "", web: ""}                  # key: password
+  encryption: ""                                              # key: keys
+  s3: ""                                                      # key: credentials
+  oidc: ""                                                    # key: client-secret; required when config.oidc.issuer is set
+
+# The issuer of every pod's certificate (cert-manager). required.
+tls:
+  issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+
+ingress:
+  replicas: 2
+  terminationGracePeriodSeconds: 300
+  resources:
+    requests: {cpu: 500m, memory: 1536Mi}
+    limits: {memory: 1536Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+
+web:
+  replicas: 2
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+
+worker:
+  replicas: 2
+  # The library's limit on one task, task_timeout, 24 h, plus five minutes.
+  terminationGracePeriodSeconds: 86700
+  # Unset, each is computed from config.worker.slots and walk_checks (see README); set one to override it.
+  resources:
+    chitond: {}
+    inspector: {}
+    clamd:
+      requests: {cpu: "1", memory: 3Gi}
+      limits: {memory: 3Gi}
+    freshclam:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 128Mi}
+  # Limits of the pod's emptyDir volumes. Unset, the inspector's scratch is, for each slot, 8 GiB (the RAR command's
+  # limit) and the largest artefact, 4 GiB.
+  scratchSize: ""
+  databaseSize: 2Gi
+  tmpSize: 1Gi
+  # Volumes the operator's storage locations of kind volume use.
+  extraVolumes: []
+  extraVolumeMounts: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+
+# The operator's RAR command, mounted read-only in the inspector. volume is a Kubernetes volume source, without its name.
+rar:
+  volume: {}
+  mountPath: /opt/rar
+
+# The signature mirror. Set url to use one of your own, and the chart runs none.
+mirror:
+  url: ""
+  # The CA file for an https mirror of your own, from a Secret key in the release's namespace.
+  ca: {secretName: "", key: ca.crt}
+  interval: 1800
+  storage: {size: 2Gi, storageClassName: ""}
+  resources:
+    update:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 128Mi}
+    serve:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 128Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Volumes and mounts added to every chitond container, for the CA files that config names.
+extraVolumes: []
+extraVolumeMounts: []
