@@ -11,8 +11,12 @@ root=$(cd "$here/../.." && pwd)
 . "$here/lib.sh"
 # shellcheck source=scan.sh
 . "$here/scan.sh"
+# shellcheck source=autoscaling.sh
+. "$here/autoscaling.sh"
 
 node_image=${1:?usage: run.sh NODE_IMAGE}
+keda_version=${KEDA_VERSION:?KEDA_VERSION is the KEDA chart version}
+keda_sha=${KEDA_SHA256:?KEDA_SHA256 is the sha256 of that chart}
 cluster=chitonscan-install
 work=$(mktemp -d)
 seed=${SEED_DIR:-$work/seed}
@@ -35,6 +39,10 @@ diagnose() {
 		printf '\n-- %s --\n' "$role"
 		kubectl -n "$NS" logs -l "app.kubernetes.io/component=$role" --all-containers --tail=30 2>&1 || true
 	done
+	printf '\n---- KEDA ----\n'
+	kubectl get scaledobject,hpa -A 2>&1 || true
+	kubectl -n "$NS" describe scaledobject 2>&1 | tail -60 || true
+	kubectl -n keda logs -l app.kubernetes.io/name=keda-operator --tail=40 2>&1 || true
 	for ns in "$NS" deps; do
 		for p in $(kubectl -n "$ns" get pods -o name 2>/dev/null); do
 			if ! kubectl -n "$ns" get "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then
@@ -119,6 +127,9 @@ for r in ingress web worker mirror; do
 	k create secret generic "tls-$r" --from-file=tls.crt="$work/$r.crt" --from-file=tls.key="$work/$r.key" \
 		--from-file=ca.crt="$work/ca.crt"
 done
+
+step "KEDA $keda_version"
+install_keda "$keda_version" "$keda_sha"
 
 # The database and its four login roles, made by the application's own command, run by the operator (here, a Pod).
 step 'the database, made with chitond setup database'
@@ -220,9 +231,13 @@ ready
 step 'a scan through the release'
 scan_through_release
 
+step 'autoscaling'
+autoscaling_checks
+
 step 'upgrade; every role is ready again and the initial-admin Secret is unchanged'
 helm upgrade "$REL" "$chart" --namespace "$NS" "${helm_values[@]}" --set podAnnotations.ci/upgrade=yes --timeout 10m
 ready
+replicas_stay
 [ "$(k get secret "$REL-initial-admin" -o jsonpath='{.metadata.uid}')" = "$admin_uid" ] || fail 'the initial-admin Secret was made again'
 [ "$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | sha256sum)" = "$admin_sum" ] || fail 'the initial-admin password changed'
 

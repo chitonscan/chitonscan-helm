@@ -89,8 +89,9 @@ result and the example network policies against their schemas, checks that each 
 name, and checks what the render must and must not contain: the worker pod's commands, each role's grace period, the
 token and the Role only with the pod-deletion cost, and none of what the chart
 leaves to you. It needs `helm` and `docker`. The install test, `ci/install/run.sh`, installs the chart in a kind cluster
-with the three stores and `openssl` certificates, waits for every role, signs in as the initial administrator, scans the
-EICAR test file and a clean file through ingress, and upgrades once; CI runs it.
+with the three stores, KEDA and `openssl` certificates, waits for every role, signs in as the initial administrator, scans
+the EICAR test file and a clean file through ingress, checks that KEDA reads the figures it scales on, and upgrades once;
+CI runs it.
 
 ## Licence
 
