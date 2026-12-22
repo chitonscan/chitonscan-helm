@@ -1,0 +1,39 @@
+name: release
+# Publishes the chart to ghcr.io as an OCI artifact when a version tag (vX.Y.Z) is pushed. The tag must be on main and
+# name the chart's own version, so that what is published is what main holds.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  chart:
+    name: publish the chart
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # actions/checkout v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is on main and names the chart's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          version=$(sed -n 's/^version: *//p' charts/chitonscan/Chart.yaml)
+          [ "$TAG" = "v$version" ] || { echo "::error::$TAG does not name the chart's version, $version"; exit 1; }
+      - name: Lints, renders and refuses what it must
+        run: scripts/check.sh
+      - name: Packages the chart and pushes it
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          helm package charts/chitonscan --destination dist
+          printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push dist/chitonscan-*.tgz oci://ghcr.io/chitonscan/charts
+          helm registry logout ghcr.io
