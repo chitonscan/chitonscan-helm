@@ -24,6 +24,8 @@ started=$SECONDS
 diagnose() {
 	printf '\n==== state at the failure ====\n'
 	kubectl get pods,jobs,pvc -A -o wide 2>&1 || true
+	printf '\n---- the mirror'"'"'s logs ----\n'
+	kubectl -n "$NS" logs -l "app.kubernetes.io/component=mirror" --all-containers --tail=40 2>&1 || true
 	for ns in "$NS" deps; do
 		for p in $(kubectl -n "$ns" get pods -o name 2>/dev/null); do
 			if ! kubectl -n "$ns" get "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then
@@ -155,6 +157,12 @@ if ! seeded; then
 			cvd update --config /data/config.json'
 fi
 seeded || fail 'the mirror image fetched no databases'
+# The mirror's own update starts with its pod and writes the same files, so the copy is made with the mirror stopped.
+# The copy is the whole directory the mirror image made, state included, so the mirror finds nothing to fetch when it
+# starts again.
+k scale "deploy/$FULL-mirror" --replicas=0
+mirror_stopped() { [ -z "$(k get pod -l "$release_labels,app.kubernetes.io/component=mirror" -o name)" ]; }
+until_ok 180 "the mirror's pod is gone" mirror_stopped
 k apply -f - <<YAML
 apiVersion: v1
 kind: Pod
@@ -172,9 +180,18 @@ spec:
   volumes: [{name: data, persistentVolumeClaim: {claimName: $FULL-mirror}}]
 YAML
 k wait pod/seed --for=condition=Ready --timeout=300s
-k exec seed -- mkdir -p /data/db
-for db in main daily bytecode; do k exec -i seed -- sh -c "cat >/data/db/$db.cvd" <"$seed/db/$db.cvd"; done
+tar -C "$seed" -cf - config.json state.json db log | k exec -i seed -- tar -C /data -xf -
+# The copy must be what was made: a file that differs is named here, not found later by the workers' signature checks.
+sums() { sha256sum main.cvd daily.cvd bytecode.cvd; }
+want=$(cd "$seed/db" && sums)
+got=$(k exec seed -- sh -c 'cd /data/db && sha256sum main.cvd daily.cvd bytecode.cvd')
+[ "$got" = "$want" ] || fail "the databases on the mirror's volume differ from the seed
+want:
+$want
+got:
+$got"
 k delete pod seed --wait=true
+k scale "deploy/$FULL-mirror" --replicas=1
 
 # workers_ready: both worker pods are Ready. until_ok runs it again on each poll.
 workers_ready() {
