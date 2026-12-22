@@ -35,5 +35,18 @@ jobs:
         run: |
           helm package charts/chitonscan --destination dist
           printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
-          helm push dist/chitonscan-*.tgz oci://ghcr.io/chitonscan/charts
+          # ghcr.io can answer 404 for a moment between helm's PUT of the manifest by digest and its GET to add the tag.
+          # Only that failure is retried, with the same package, up to 3 times, 10 and 20 seconds apart.
+          for attempt in 1 2 3; do
+            if out=$(helm push dist/chitonscan-*.tgz oci://ghcr.io/chitonscan/charts 2>&1); then
+              echo "$out"
+              break
+            fi
+            echo "$out"
+            if [[ "$out" != *'failed to perform "Tag" on destination'* || "$out" != *'not found'* || $attempt -eq 3 ]]; then
+              exit 1
+            fi
+            echo "::warning::ghcr.io answered not found while tagging; try $attempt of 3 failed, retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
           helm registry logout ghcr.io
