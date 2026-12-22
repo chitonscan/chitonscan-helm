@@ -9,6 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+# shellcheck source=scan.sh
+. "$here/scan.sh"
 
 node_image=${1:?usage: run.sh NODE_IMAGE}
 cluster=chitonscan-install
@@ -28,6 +30,11 @@ diagnose() {
 	kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{range .status.initContainerStatuses[*]}  {.name}: restarts {.restartCount}, last {.lastState.terminated.reason} exit {.lastState.terminated.exitCode}{"\n"}{end}{range .status.containerStatuses[*]}  {.name}: restarts {.restartCount}, last {.lastState.terminated.reason} exit {.lastState.terminated.exitCode}{"\n"}{end}{end}' 2>&1 || true
 	printf '\n---- the mirror'"'"'s logs ----\n'
 	kubectl -n "$NS" logs -l "app.kubernetes.io/component=mirror" --all-containers --tail=40 2>&1 || true
+	printf '\n---- the roles'"'"' logs ----\n'
+	for role in ingress web worker; do
+		printf '\n-- %s --\n' "$role"
+		kubectl -n "$NS" logs -l "app.kubernetes.io/component=$role" --all-containers --tail=30 2>&1 || true
+	done
 	for ns in "$NS" deps; do
 		for p in $(kubectl -n "$ns" get pods -o name 2>/dev/null); do
 			if ! kubectl -n "$ns" get "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then
@@ -41,6 +48,7 @@ diagnose() {
 }
 cleanup() {
 	code=$?
+	forward_stop
 	[ "$code" -eq 0 ] || diagnose
 	kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
 	rm -rf "$work"
@@ -208,6 +216,9 @@ ready() {
 }
 step 'every role is ready'
 ready
+
+step 'a scan through the release'
+scan_through_release
 
 step 'upgrade; every role is ready again and the initial-admin Secret is unchanged'
 helm upgrade "$REL" "$chart" --namespace "$NS" "${helm_values[@]}" --set podAnnotations.ci/upgrade=yes --timeout 10m
