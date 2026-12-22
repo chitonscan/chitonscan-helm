@@ -129,7 +129,8 @@ $(for r in admin migrate ingress worker web; do printf '        - {name: %s, mou
   volumes:
 $(for r in admin migrate ingress worker web; do printf '    - {name: %s, secret: {secretName: db-%s}}\n' "$r" "$r"; done)
 YAML
-until_ok 120 'the database is set up' test "$(k get pod setup-database -o jsonpath='{.status.phase}')" = Succeeded
+setup_done() { [ "$(k get pod setup-database -o jsonpath='{.status.phase}')" = Succeeded ]; }
+until_ok 120 'the database is set up' setup_done
 k delete pod setup-database --wait=true
 
 step 'install'
@@ -171,11 +172,15 @@ k exec seed -- mkdir -p /data/db
 for db in main daily bytecode; do k exec -i seed -- sh -c "cat >/data/db/$db.cvd" <"$seed/db/$db.cvd"; done
 k delete pod seed --wait=true
 
+# workers_ready: both worker pods are Ready. until_ok runs it again on each poll.
+workers_ready() {
+	[ "$(k get pod -l "$release_labels,app.kubernetes.io/component=worker" \
+		-o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -cx True)" -eq 2 ]
+}
 # ready: every Deployment has all its replicas ready.
 ready() {
 	for d in ingress web mirror; do k rollout status "deploy/$FULL-$d" --timeout=600s; done
-	until_ok 900 'both workers ready' test "$(k get pod -l "$release_labels,app.kubernetes.io/component=worker" \
-		-o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -cx True)" -eq 2
+	until_ok 900 'both workers ready' workers_ready
 }
 step 'every role is ready'
 ready
