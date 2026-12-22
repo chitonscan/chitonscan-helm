@@ -50,6 +50,13 @@ spec:
     metadata:
       labels:
         {{- include "chitonscan.selector" (dict "root" . "role" "migrate") | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       restartPolicy: OnFailure
       automountServiceAccountToken: false

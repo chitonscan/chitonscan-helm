@@ -5,8 +5,7 @@
   "required": [
     "images",
     "config",
-    "secrets",
-    "tls"
+    "secrets"
   ],
   "properties": {
     "images": {
@@ -339,6 +338,32 @@
         },
         "oidc": {
           "type": "string"
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ingress": {
+              "type": "string",
+              "minLength": 1
+            },
+            "web": {
+              "type": "string",
+              "minLength": 1
+            },
+            "worker": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mirror": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ingress",
+            "web",
+            "worker"
+          ]
         }
       },
       "additionalProperties": false,
@@ -346,35 +371,8 @@
         "database",
         "valkey",
         "encryption",
-        "s3"
-      ]
-    },
-    "tls": {
-      "type": "object",
-      "properties": {
-        "issuerRef": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "minLength": 1
-            },
-            "kind": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "name"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "issuerRef"
+        "s3",
+        "tls"
       ]
     },
     "ingress": {
@@ -625,201 +623,18 @@
     "extraVolumeMounts": {
       "type": "array"
     },
-    "networkPolicy": {
+    "podAnnotations": {
+      "type": "object"
+    },
+    "podLabels": {
+      "type": "object"
+    },
+    "podDeletionCost": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean"
-        },
-        "gateway": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "monitoring": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "keda": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "postgres": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "valkey": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "s3": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "oidc": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "mirror": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "kubeAPI": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
-        },
-        "dns": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "peers": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      }
-    },
-    "routing": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "httpRoute": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "parentRefs": {
-              "type": "array"
-            },
-            "annotations": {
-              "type": "object"
-            }
-          }
-        },
-        "ingress": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "className": {
-              "type": "string"
-            },
-            "annotations": {
-              "type": "object"
-            },
-            "tls": {
-              "type": "array"
-            }
-          }
         }
       }
     }

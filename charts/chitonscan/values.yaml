@@ -26,7 +26,7 @@ config:
     trusted_proxies: []
   net:
     cluster_ranges: [] # required: the cluster's pod and service ranges
-    # The default net.deny, written out so that the network policies can be built from the same list.
+    # The default net.deny, written out so that it can be read here and changed.
     deny:
       - 0.0.0.0/8
       - 127.0.0.0/8
@@ -87,10 +87,20 @@ secrets:
   encryption: ""                                              # key: keys
   s3: ""                                                      # key: credentials
   oidc: ""                                                    # key: client-secret; required when config.oidc.issuer is set
+  # One TLS Secret for each role, from any issuer; keys tls.crt, tls.key and ca.crt. The certificate names the role's
+  # Service (<release>-<role>, and <service>.<namespace>.svc). mirror is not needed when mirror.url is set.
+  tls: {ingress: "", web: "", worker: "", mirror: ""}
 
-# The issuer of every pod's certificate (cert-manager). required.
-tls:
-  issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+# Added to every pod of the release (the migrations Job's too).
+podAnnotations: {}
+podLabels: {}
+
+# The worker sets controller.kubernetes.io/pod-deletion-cost on its own Pod. Off by default. When on, the chart mounts the
+# worker's service account token (the only one a pod of the release mounts) and renders a Role that lets that service
+# account patch pods in the namespace, and nothing else. The Role is not limited to the worker's own Pod; the worker's
+# code keeps it to that Pod and to that annotation.
+podDeletionCost:
+  enabled: false
 
 ingress:
   replicas: 2
@@ -124,9 +134,10 @@ worker:
     clamd:
       requests: {cpu: "1", memory: 3Gi}
       limits: {memory: 3Gi}
+    # freshclam peaks while it verifies a new database, at 221 MiB for main, so its limit is above its request.
     freshclam:
       requests: {cpu: 50m, memory: 128Mi}
-      limits: {memory: 128Mi}
+      limits: {memory: 384Mi}
   # Limits of the pod's emptyDir volumes. Unset, the inspector's scratch is, for each slot, 8 GiB (the RAR command's
   # limit) and the largest artefact, 4 GiB.
   scratchSize: ""
@@ -166,40 +177,3 @@ mirror:
 # Volumes and mounts added to every chitond container, for the CA files that config names.
 extraVolumes: []
 extraVolumeMounts: []
-
-# Network policies: default deny for the release's pods, then the rules of the system design's table. On by default,
-# and a missing rule is a connection that never answers, so each endpoint the chart cannot know is a value, and the
-# schema requires it. Each has peers, a list of NetworkPolicy peers (a podSelector and namespaceSelector for something
-# in the cluster, or an ipBlock for something outside it), and its port. required: gateway, postgres, valkey, s3 and
-# kubeAPI; oidc when config.oidc.issuer is set; mirror when mirror.url is set.
-networkPolicy:
-  enabled: true
-  gateway: {peers: []}          # the gateway or ingress controller, to :8080
-  monitoring: {peers: []}       # Prometheus, to :9090; optional
-  keda: {peers: []}             # KEDA, to ingress :9090; optional
-  postgres: {peers: [], port: 5432}
-  valkey: {peers: [], port: 6379}
-  s3: {peers: [], port: 443}
-  oidc: {peers: [], port: 443}
-  mirror: {peers: [], port: 8443}   # a mirror of your own (mirror.url)
-  # The API server's address, and how a policy reaches it (its own address, or the endpoint behind the kubernetes
-  # Service, and that port), differ by cluster, so there is no default.
-  kubeAPI: {peers: [], port: 443}
-  dns:
-    peers:
-      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-        podSelector: {matchLabels: {k8s-app: kube-dns}}
-
-# Routing: one host, the host of config.web.public_url. /v1 and /metadefender go to ingress and the rest to web. The
-# operator enables one of the two. TLS to the backends, which the gateway or controller needs to be told, is theirs:
-# Ingress annotations here, or the gateway's own policy objects.
-routing:
-  httpRoute:
-    enabled: false
-    parentRefs: []          # required when enabled
-    annotations: {}
-  ingress:
-    enabled: false
-    className: ""
-    annotations: {}
-    tls: []

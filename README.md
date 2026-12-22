@@ -5,21 +5,28 @@ Kubernetes. The application publishes the images and documents what a deployment
 chart that deploys them.
 
 The chart is at `charts/chitonscan`. It deploys ChitonScan only: PostgreSQL, Valkey and an S3 service are yours, and
-the chart installs none of them.
+the chart installs none of them. [docs/deployment.md](docs/deployment.md) shows how the release meets what is yours.
 
 ## What the cluster must provide
 
-- Kubernetes 1.30 or later. 1.30 is the first release in which `ValidatingAdmissionPolicy` is stable and enabled by
-  default, and native sidecars, which the worker pod uses, are enabled by default from 1.29 and stable from 1.33.
-- cert-manager, and an issuer for the pods' certificates (`tls.issuerRef`). The chart creates no issuer.
+- Kubernetes 1.30 or later. Native sidecars, which the worker pod uses, are enabled by default from 1.29 and stable from
+  1.33.
 - PostgreSQL 16 or later with the database and the four login roles of the application's database access section
-  created, Valkey 8 or later, and an S3 service.
+  created, Valkey 8 or later, and an S3 service with the bucket and its lifecycle rules. `chitond setup database` and
+  `chitond setup bucket` do the setup; you run them.
+- A TLS Secret for each of ingress, web, worker and the signature mirror, from any issuer.
+- A gateway or an ingress controller that sends `/v1` and `/metadefender` to the `ingress` Service on port 8080 and
+  everything else to `web`.
+
+The chart creates none of these, nor network policies or admission policies, and has no option
+to; see [the deployment page](docs/deployment.md), which has an [example set of network
+policies](docs/examples/networkpolicy.yaml) to adapt.
 
 ## Values
 
 `charts/chitonscan/values.yaml` lists every value, and `values.schema.json` refuses an install without the required
 ones, or with one that does not exist, naming it. The required ones are the images' ClamAV tag or digest, the Valkey
-address, the S3 URL, the public URL, the cluster's pod and service ranges, the issuer, and the Secrets.
+address, the S3 URL, the public URL, the cluster's pod and service ranges, and the Secrets.
 
 The Secrets are yours, named in `secrets`:
 
@@ -30,57 +37,47 @@ The Secrets are yours, named in `secrets`:
 | `secrets.encryption` | `keys` |
 | `secrets.s3` | `credentials` |
 | `secrets.oidc`, when `config.oidc.issuer` is set | `client-secret` |
+| `secrets.tls.<role>` for `ingress`, `web`, `worker` and `mirror` (not needed when `mirror.url` is set) | `tls.crt`, `tls.key`, `ca.crt` |
+
+A TLS certificate names the role's Service, `<release>-chitonscan-<role>`, and its `.<namespace>.svc` form. Web trusts
+the `ca.crt` of its own Secret, and the workers' `freshclam` the `ca.crt` of the mirror's.
 
 The chart creates one Secret, `<release>-initial-admin`, with the default administrator's password, on the first
 install only; the notes say how to read it. `application` holds the initial application configuration, which the
 migrations Job writes with `chitond config apply`.
 
-## Network policies
-
-On by default: default deny for the release's pods, then the rules of the system design's table. Each endpoint the chart
-cannot know is a value with `peers`, a list of NetworkPolicy peers (a `podSelector` and `namespaceSelector` for
-something in the cluster, an `ipBlock` for something outside it), and its `port`, and is required while the policies
-are on: `networkPolicy.gateway`, `postgres`, `valkey`, `s3` and `kubeAPI`; `oidc` when `config.oidc.issuer` is set; and
-`mirror` when `mirror.url` is set. `monitoring` and `keda` are optional. The API server's address, and the port a policy
-reaches it on, differ by cluster, so `kubeAPI` has no default; many clusters need the port of the endpoint behind the
-`kubernetes` Service, such as 6443, not 443.
-
-The worker's rule to the outside is everything except `config.net.cluster_ranges` and `config.net.deny`, on
-`config.net.egress_ports`, plus the addresses and ranges in `config.net.allow`. A policy cannot name a host, so while the
-policies are on a host name there is refused, naming it, and fetches to it would otherwise hang: give its address
-range. With the policies off, only the application enforces `net.allow`. The signature mirror's rule to the ClamAV CDN is built the same way, on
-port 443. The kubelet's probes need the cluster's network plug-in to let a node reach its own pods, which most do.
-
-Set `networkPolicy.enabled` to `false` to install no policies.
-
-## Routing
-
-Set `routing.httpRoute.enabled` (with `parentRefs`) or `routing.ingress.enabled`. Either sends `/v1` and
-`/metadefender` to ingress and everything else to web, for the host of `config.web.public_url`. The backends speak
-TLS, which the gateway or ingress controller must be told: an annotation of `routing.ingress.annotations`, or the
-gateway's own policy objects.
+Beyond the settings, the chart offers `extraVolumes` and `extraVolumeMounts` (for CA files that `config` names),
+`podAnnotations` and `podLabels` for every pod, and each role's `nodeSelector`, `tolerations`, `affinity` and
+`topologySpreadConstraints`.
 
 ## The pod-deletion cost
 
-The worker sets `controller.kubernetes.io/pod-deletion-cost` on its own Pod, so that a scale-down removes idle workers
-first. It is the only pod of the release that mounts a service account token. The chart grants it `patch` on
-pods, and nothing else, since it sends one merge patch and reads nothing first. A `ValidatingAdmissionPolicy` allows
-only its own Pod, matched by the pod name in the token, and only that annotation, with a whole number as its value;
-the Pod's `spec`, labels, owner references and finalizers must stay as they are.
-The worker finds its Pod's name and namespace in files of its projected volume, the name from the Downward API.
+Off by default (`podDeletionCost.enabled`). The worker can set `controller.kubernetes.io/pod-deletion-cost` on its own
+Pod, so that a scale-down removes idle workers first. Without it no pod of the release mounts a service account token.
+When on, the worker's token is mounted, as a projected volume that also holds its namespace and its Pod's name (from the
+Downward API), and the chart creates a Role and its RoleBinding that grant that service account `patch` on `pods`, and
+nothing else.
+
+**The Role is not limited to the worker's own Pod.** It lets the service account patch any Pod in the namespace; the
+worker's own code is what keeps it to its Pod and to that annotation. Enable it only where that is acceptable, or add an
+admission policy of your own to narrow it.
 
 ## Sizing
 
-Memory limits equal requests. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The
+Memory limits equal requests, except freshclam's: 128 MiB requested and 384 MiB allowed, since it peaks only while it
+verifies a new database. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The
 inspector's is 608 MiB and 20 MiB for each of `slots` × `walk_checks`, which is 768 MiB at the defaults. The
 inspector's scratch is 12 GiB for each slot. Set `worker.resources.chitond`, `worker.resources.inspector` or
 `worker.scratchSize` to override them; a small disk needs a lower `scratchSize` and fewer slots.
 
 ## Checks
 
-`scripts/check.sh` lints the chart, renders it for Kubernetes 1.30 and 1.34 with every optional object on and checks
-the result against their schemas, checks that each missing or wrong value is refused by name, and checks what the
-network policies, the pod-deletion cost's permission and the routing must contain. It needs `helm` and `docker`.
+`scripts/check.sh` lints the chart, renders it for Kubernetes 1.30 and 1.34 with every optional object on and checks the
+result and the example network policies against their schemas, checks that each missing or wrong value is refused by
+name, and checks what the render must and must not contain: the worker pod's commands, each role's grace period, the
+token and the Role only with the pod-deletion cost, and none of what the chart
+leaves to you. It needs `helm` and `docker`. The install test, `ci/install/run.sh`, installs the chart in a kind cluster
+with the three stores and `openssl` certificates, waits for every role, and upgrades once; CI runs it.
 
 ## Licence
 

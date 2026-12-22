@@ -1,0 +1,27 @@
+# The install test's values, over ci/values.yaml's placeholders. The images are the ones the test builds and loads into
+# the cluster; the stores are the ones deps.yaml starts, and none of the links to them is encrypted.
+images:
+  chitond: {repository: ci.local/chitond, tag: ci}
+  inspector: {repository: ci.local/inspector, tag: ci}
+  mirror: {repository: ci.local/mirror, tag: ci}
+  clamav:
+    repository: docker.io/clamav/clamav-debian
+    tag: "1.5"
+    digest: sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+  pullPolicy: IfNotPresent
+config:
+  valkey: {address: valkey.deps.svc:6379, tls: false}
+  s3: {url: "http://s3.deps.svc:8333/chitonscan"}
+  web: {public_url: "https://scan.example.test"}
+  net: {cluster_ranges: [10.244.0.0/16, 10.96.0.0/16]}
+# One of each of what a single node can hold, and two workers.
+ingress:
+  replicas: 1
+  resources: {requests: {cpu: 100m, memory: 1536Mi}, limits: {memory: 1536Mi}}
+web:
+  replicas: 1
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 512Mi}}
+worker:
+  replicas: 2
+  resources:
+    clamd: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 3Gi}}

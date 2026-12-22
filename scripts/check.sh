@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The chart's checks: lint, a render for the oldest and the newest Kubernetes it supports checked against their
-# schemas, and the refusals a missing or wrong value must give. Needs helm and docker.
+# schemas, the example network policies checked the same way, the refusals a missing or wrong value must give, and what
+# the render must and must not contain. Needs helm and docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 chart=charts/chitonscan
 values=ci/values.yaml
+example=docs/examples/networkpolicy.yaml
 # kubeconform, pinned by digest.
 kubeconform=ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
 # The CRD schemas, from a commit of the catalogue, not its main branch.
@@ -12,15 +14,19 @@ crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/6e41066928e40c53fc
 
 helm lint "$chart" -f "$values" --strict
 
-# Everything the chart can render: both routing objects, and addresses and ranges in net.allow.
-all_on=(--set routing.httpRoute.enabled=true --set 'routing.httpRoute.parentRefs[0].name=gw'
-  --set routing.ingress.enabled=true --set 'config.net.allow={198.51.100.0/24,2001:db8::1}')
+# renderall ARGS...: the whole chart, rendered with the check values.
+renderall() { helm template r "$chart" -f "$values" --namespace ns "$@"; }
+
+# Everything the chart can render: the pod-deletion cost and the pods' labels and annotations.
+all_on=(--set podDeletionCost.enabled=true --set podAnnotations.a=b --set podLabels.l=m)
 
 for v in 1.30.0 1.34.0; do
   echo "render for Kubernetes $v"
-  helm template r "$chart" -f "$values" --namespace ns --kube-version "$v" "${all_on[@]}" |
+  renderall --kube-version "$v" "${all_on[@]}" |
     docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$v" \
       -schema-location default -schema-location "$crds" -
+  echo "the example network policies for Kubernetes $v"
+  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$v" -schema-location default - <"$example"
 done
 
 # refuses NAME ARGS...: helm template with ARGS must fail, naming WHAT.
@@ -28,7 +34,7 @@ fail=0
 refuses() {
   local what=$1 name=$2
   shift 2
-  if out=$(helm template r "$chart" -f "$values" --namespace ns "$@" 2>&1); then
+  if out=$(renderall "$@" 2>&1); then
     echo "NOT REFUSED: $name"
     fail=1
   elif ! grep -q -- "$what" <<<"$out"; then
@@ -44,99 +50,125 @@ refuses 'valkey' "no Valkey address" --set 'config.valkey.address='
 refuses 'public_url' "no public URL" --set 'config.web.public_url='
 refuses 'images.clamav.repository' "no ClamAV image" --set 'images.clamav.repository='
 refuses 'needs a tag or a digest' "no ClamAV tag or digest" --set 'images.clamav.tag='
-refuses 'issuerRef' "no issuer" --set 'tls.issuerRef.name='
+refuses 'secrets.tls' "no ingress TLS Secret" --set 'secrets.tls.ingress='
+refuses 'secrets.tls.mirror' "no mirror TLS Secret while the chart runs the mirror" --set 'secrets.tls.mirror='
 refuses 'migrate' "no migrations Secret" --set 'secrets.database.migrate='
 refuses 'encryption' "no encryption Secret" --set 'secrets.encryption='
 refuses 'oidc' "an OIDC issuer without its Secret" --set 'config.oidc.issuer=https://idp.example.test'
 refuses "'nonsense' not allowed" "an unknown key" --set 'config.nonsense=1'
 refuses "'nonsense' not allowed" "an unknown top-level key" --set 'nonsense=1'
-refuses 'networkPolicy.gateway.peers' "no gateway peers" --set 'networkPolicy.gateway.peers=null'
-refuses 'networkPolicy.postgres.peers' "no PostgreSQL peers" --set 'networkPolicy.postgres.peers=null'
-refuses 'networkPolicy.valkey.peers' "no Valkey peers" --set 'networkPolicy.valkey.peers=null'
-refuses 'networkPolicy.s3.peers' "no S3 peers" --set 'networkPolicy.s3.peers=null'
-refuses 'networkPolicy.kubeAPI.peers' "no API server peers" --set 'networkPolicy.kubeAPI.peers=null'
-refuses 'host.example.test' "a host name in net.allow while the policies are on" \
-  --set 'config.net.allow={host.example.test}'
-refuses 'networkPolicy.oidc.peers' "an OIDC issuer without peers" \
-  --set 'config.oidc.issuer=https://idp.example.test' --set 'secrets.oidc=oidc'
-refuses 'networkPolicy.mirror.peers' "a mirror of your own without peers" --set 'mirror.url=https://mirror.example.test'
-refuses "'nonsense' not allowed" "an unknown network policy key" --set 'networkPolicy.nonsense=1'
-refuses 'routing.httpRoute.parentRefs' "an HTTPRoute with no parent" --set 'routing.httpRoute.enabled=true'
+refuses "'tls' not allowed" "an issuer, which the chart no longer takes" --set 'tls.issuerRef.name=issuer'
 refuses 'rar_command' "a RAR command with no volume" --set 'config.archive.rar_command=/opt/rar/rar'
 refuses 'rar_command' "a RAR command outside the mount" \
   --set 'config.archive.rar_command=/usr/bin/rar' --set 'rar.volume.emptyDir.sizeLimit=1Gi'
 
-# What the rendered worker pod must contain.
-rendered=$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/worker.yaml)
-contains() {
-  if grep -qF -- "$1" <<<"$rendered"; then
-    echo "contains: $2"
-  else
-    echo "MISSING: $2"
-    fail=1
-  fi
-}
-contains 'main.c[vl]d' "clamd waits for main, as a .cvd or a .cld"
-contains 'daily.c[vl]d' "clamd waits for daily, as a .cvd or a .cld"
-contains 'until freshclam --config-file' "freshclam fetches until one succeeds before it runs as a daemon"
-contains '{name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}' "freshclam trusts the mirror's issuer"
-contains '{name: TZ, value: UTC}' "clamd runs in UTC"
-
-# Network policies, the pod-deletion cost's permission and the routing.
-policies=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/networkpolicy.yaml)
-cost=$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/podcost.yaml)
-routing=$(helm template r "$chart" -f "$values" --namespace ns "${all_on[@]}" --show-only templates/routing.yaml)
-# holds_line TEXT LINE WHAT: the whole line, indentation included, is in TEXT, so that a clause added to it is seen.
-holds_line() {
-  local text=$1 line=$2 what=$3
-  if grep -qxF -- "$line" <<<"$text"; then
-    echo "contains: $what"
-  else
-    echo "MISSING: $what"
-    fail=1
-  fi
-}
-
+# holds TEXT NEEDLE WHAT / lacks TEXT NEEDLE WHAT: a fixed string is, or is not, in the rendered TEXT.
 holds() {
-  local text=$1 needle=$2 what=$3
-  if grep -qF -- "$needle" <<<"$text"; then
-    echo "contains: $what"
+  if grep -qF -- "$2" <<<"$1"; then echo "contains: $3"; else echo "MISSING: $3"; fail=1; fi
+}
+lacks() {
+  if grep -qF -- "$2" <<<"$1"; then echo "PRESENT: $3"; fail=1; else echo "absent: $3"; fi
+}
+
+# The worker pod.
+worker=$(renderall --show-only templates/worker.yaml)
+holds "$worker" 'main.c[vl]d' "clamd waits for main, as a .cvd or a .cld"
+holds "$worker" 'daily.c[vl]d' "clamd waits for daily, as a .cvd or a .cld"
+holds "$worker" 'until freshclam --config-file' "freshclam fetches until one succeeds before it runs as a daemon"
+holds "$worker" '{name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}' "freshclam trusts the mirror's issuer"
+holds "$worker" 'secretName: tls-mirror' "freshclam reads the ca.crt of the mirror's TLS Secret"
+holds "$worker" '{name: TZ, value: UTC}' "clamd runs in UTC"
+holds "$(renderall --show-only templates/configmap.yaml)" 'TestDatabases no' "freshclam does not load each new database to test it"
+freshclam=$(awk '/^        - name: / { on = ($3 == "freshclam") } on' <<<"$worker")
+holds "$freshclam" 'memory: 128Mi' "freshclam requests 128 MiB"
+holds "$freshclam" 'memory: 384Mi' "freshclam may use 384 MiB"
+
+# Stop: the grace period of each role is the design's table: ingress 300, worker 24 h and five minutes, web and the
+# mirror the Kubernetes default.
+grace() { # grace ROLE: the terminationGracePeriodSeconds of the role's Deployment, or nothing
+  renderall | awk -v want="r-chitonscan-$1" '
+    /^---$/ { if (name == want) print g; name = ""; g = ""; kind = ""; next }
+    /^kind: / { kind = $2 }
+    kind == "Deployment" && /^  name: / && name == "" { name = $2 }
+    /terminationGracePeriodSeconds:/ { g = $2 }
+    END { if (name == want) print g }'
+}
+# expect_grace ROLE WANT...: the role's grace period is one of WANT (an empty one is the default).
+expect_grace() {
+  local role=$1 got want
+  shift
+  got=$(grace "$role")
+  for want in "$@"; do
+    if [ "$got" = "$want" ]; then
+      echo "contains: $role stops in '${got:-the default}'"
+      return
+    fi
+  done
+  echo "MISSING: $role stops in one of: $* (got '$got')"
+  fail=1
+}
+expect_grace ingress 300
+expect_grace worker 86700
+expect_grace web '' 30
+expect_grace mirror '' 30
+
+# The pod-deletion cost: its token, its pod-name file and its Role are rendered when it is on, and not otherwise.
+off=$(renderall)
+on=$(renderall --set podDeletionCost.enabled=true)
+holds "$on" '{path: pod-name, fieldRef: {fieldPath: metadata.name}}' "the worker's pod name is a file of the projected volume"
+holds "$on" '{name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}' "the worker mounts its token"
+holds "$on" 'verbs: [patch]' "the worker may patch pods, and nothing else"
+lacks "$off" 'kube-token' "a token, with the pod-deletion cost off"
+lacks "$off" 'kind: Role' "a Role, with the pod-deletion cost off"
+lacks "$(renderall --set podDeletionCost.enabled=true --show-only templates/roles.yaml)" 'kube-token' "a token in ingress or web"
+holds "$off" 'automountServiceAccountToken: false' "no token is mounted by default"
+
+# replicas ROLE ARGS...: the replicas of the role's Deployment.
+replicas() {
+  local role=$1
+  shift
+  renderall "$@" | awk -v want="r-chitonscan-$role" '
+    /^---$/ { if (name == want) print n; name = ""; n = ""; kind = ""; next }
+    /^kind: / { kind = $2 }
+    kind == "Deployment" && /^  name: / && name == "" { name = $2 }
+    kind == "Deployment" && /^  replicas:/ { n = $2 }
+    END { if (name == want) print n }'
+}
+# expect_replicas ROLE WANT ARGS...: the replicas of the role's Deployment.
+expect_replicas() {
+  local role=$1 want=$2 got
+  shift 2
+  got=$(replicas "$role" "$@")
+  if [ "$got" = "$want" ]; then
+    echo "contains: $role has '${got:-no}' replicas ($*)"
   else
-    echo "MISSING: $what"
+    echo "MISSING: $role has '$want' replicas ($*), got '$got'"
     fail=1
   fi
 }
-holds "$policies" 'name: r-chitonscan-default-deny' "default deny for the release's pods"
-holds "$policies" '- {protocol: TCP, port: 6443}' "the worker reaches the API server on the port networkPolicy.kubeAPI gives"
-holds "$policies" '- 10.43.0.0/16' "the outside rules exclude the cluster's ranges"
-holds "$policies" '- 169.254.0.0/16' "the outside rules exclude the metadata and private ranges (net.deny)"
-holds "$policies" 'cidr: 198.51.100.0/24' "net.allow ranges are allowed outside"
-holds "$policies" 'cidr: 2001:db8::1/128' "a bare address in net.allow is written as a single-address range"
-holds "$cost" "'authentication.kubernetes.io/pod-name' in request.userInfo.extra" "the admission policy refuses a token with no pod name"
-holds "$cost" 'verbs: [patch]' "the worker may patch pods, and nothing else"
-holds "$cost" 'validationActions: [Deny]' "the admission policy denies"
-holds "$cost" "request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] == object.metadata.name" "the admission policy matches the token's pod name to the Pod's"
-holds "$cost" "variables.oldAnnotations.all" "the admission policy refuses another annotation removed"
-holds "$cost" 'matches(' "the admission policy refuses a cost that is not a number"
-holds_line "$cost" '        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])' "the admission policy refuses owner references changed"
-holds_line "$cost" '        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])' "the admission policy refuses finalizers changed"
-holds "$routing" 'value: /metadefender' "/metadefender goes to ingress"
-holds "$routing" 'path: /v1' "/v1 goes to ingress in the Ingress too"
-holds "$rendered" '{path: pod-name, fieldRef: {fieldPath: metadata.name}}' "the worker's pod name is a file of the projected volume"
-holds "$rendered" '{name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}' "the worker mounts its token"
-if grep -qF -- 'name: kube-token' <<<"$(helm template r "$chart" -f "$values" --namespace ns --show-only templates/roles.yaml)"; then
-  echo "TOKEN IN ingress OR web"
-  fail=1
-else
-  echo "contains: ingress and web mount no token"
-fi
-# A policy that is off needs none of its endpoints, and a host name in net.allow is the application's alone to enforce.
-if helm template r "$chart" -f "$values" --namespace ns --set networkPolicy.enabled=false \
-  --set networkPolicy.gateway.peers=null --set networkPolicy.kubeAPI.peers=null \
-  --set 'config.net.allow={host.example.test}' >/dev/null 2>&1; then
-  echo "renders: policies off, no endpoints, a host name in net.allow"
-else
-  echo "NOT RENDERED: policies off, no endpoints, a host name in net.allow"
-  fail=1
-fi
+expect_replicas worker 2
+expect_replicas ingress 2
+expect_replicas web 2
+
+# What the chart does not render, whatever its values.
+everything=$(renderall "${all_on[@]}")
+for kind in Certificate NetworkPolicy Ingress HTTPRoute ValidatingAdmissionPolicy ValidatingAdmissionPolicyBinding \
+  ServiceMonitor PrometheusRule; do
+  lacks "$everything" "kind: $kind" "an object of kind $kind"
+done
+lacks "$everything" 'name: r-chitonscan-setup' "a setup Job"
+holds "$everything" 'name: r-initial-admin' "the initial-admin Secret"
+holds "$everything" 'kind: Job' "the migrations Job"
+
+# The pods' labels and annotations: on every pod template of the release (ingress, web, worker, the mirror and the
+# migrations Job).
+for want in 'l: m' 'a: b'; do
+  got=$(grep -cxF -- "        $want" <<<"$everything" || true)
+  if [ "$got" -eq 5 ]; then
+    echo "contains: '$want' on all five pod templates"
+  else
+    echo "MISSING: '$want' on all five pod templates (found $got)"
+    fail=1
+  fi
+done
 exit $fail
