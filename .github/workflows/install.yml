@@ -77,7 +77,7 @@ jobs:
           sudo install -m 0755 /tmp/kind /usr/local/bin/kind
           kind version
       # The signatures the workers use are put on the mirror's volume from here: the cache is by ISO week, and a miss
-      # downloads them. The mirror's own update is not waited for.
+      # runs the mirror image's update once into the seed directory. The mirror's own update is not waited for.
       - name: The week
         id: week
         run: echo "week=$(date -u +%G-W%V)" >>"$GITHUB_OUTPUT"

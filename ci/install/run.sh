@@ -2,7 +2,7 @@
 # The install test: a kind cluster, the three stores the chart does not install, the certificates as Secrets, the chart
 # installed, every role ready, and one upgrade. Run from the repository's root, after the images are built:
 #   ci/install/run.sh NODE_IMAGE
-# Needs docker, kind, kubectl, helm, curl, openssl. The images ci.local/{chitond,inspector,mirror}:ci exist in the local
+# Needs docker, kind, kubectl, helm, openssl. The images ci.local/{chitond,inspector,mirror}:ci exist in the local
 # docker, the clamav image is pulled by the cluster.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -139,12 +139,17 @@ admin_sum=$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | s
 [ -n "$admin_uid" ] || fail 'no initial-admin Secret'
 
 # The signatures the workers use are put on the mirror's volume from here; no step waits for the mirror's own update.
+# On a miss, the mirror image fetches them as it does in the cluster: `cvd update` is what mirror-update runs, once and
+# into the seed directory, which the workflow caches.
 step "the mirror's volume is filled from the test"
-mkdir -p "$seed"
-for db in main daily bytecode; do
-	[ -s "$seed/$db.cvd" ] ||
-		curl -fsSL --retry 5 --retry-delay 10 -A 'ClamAV/1.5 (OS: linux-gnu)' -o "$seed/$db.cvd" "https://database.clamav.net/$db.cvd"
-done
+mkdir -p "$seed/db" "$seed/log"
+if ! for db in main daily bytecode; do [ -s "$seed/db/$db.cvd" ] || exit 1; done; then
+	docker run --rm --cpus=2 --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+		--tmpfs /tmp -v "$seed":/data --entrypoint sh ci.local/mirror:ci -c '
+			[ -f /data/config.json ] || cvd config set --config /data/config.json --dbdir /data/db --logdir /data/log || exit 1
+			cvd update --config /data/config.json'
+fi
+for db in main daily bytecode; do [ -s "$seed/db/$db.cvd" ] || fail "the mirror image fetched no $db.cvd"; done
 k apply -f - <<YAML
 apiVersion: v1
 kind: Pod
@@ -163,7 +168,7 @@ spec:
 YAML
 k wait pod/seed --for=condition=Ready --timeout=300s
 k exec seed -- mkdir -p /data/db
-for db in main daily bytecode; do k exec -i seed -- sh -c "cat >/data/db/$db.cvd" <"$seed/$db.cvd"; done
+for db in main daily bytecode; do k exec -i seed -- sh -c "cat >/data/db/$db.cvd" <"$seed/db/$db.cvd"; done
 k delete pod seed --wait=true
 
 # ready: every Deployment has all its replicas ready.
