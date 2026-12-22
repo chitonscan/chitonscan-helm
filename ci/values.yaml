@@ -11,13 +11,4 @@ secrets:
   valkey: {ingress: vk-ingress, worker: vk-worker, web: vk-web}
   encryption: encryption
   s3: s3
-tls:
-  issuerRef: {name: issuer}
-networkPolicy:
-  gateway: {peers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}}]}
-  monitoring: {peers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]}
-  keda: {peers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}}]}
-  postgres: {peers: [{ipBlock: {cidr: 192.0.2.10/32}}]}
-  valkey: {peers: [{podSelector: {matchLabels: {app: valkey}}}]}
-  s3: {peers: [{podSelector: {matchLabels: {app: s3}}}], port: 8333}
-  kubeAPI: {peers: [{ipBlock: {cidr: 192.0.2.1/32}}], port: 6443}
+  tls: {ingress: tls-ingress, web: tls-web, worker: tls-worker, mirror: tls-mirror}

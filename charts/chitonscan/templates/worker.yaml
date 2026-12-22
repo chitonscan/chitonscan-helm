@@ -19,8 +19,14 @@ spec:
     metadata:
       labels:
         {{- include "chitonscan.selector" $sel | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         checksum/config: {{ include "chitonscan.deploymentFile" (dict "root" .) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
@@ -148,8 +154,10 @@ spec:
             - {name: clamd-socket, mountPath: /run/clamd}
             - {name: inspector-socket, mountPath: /run/inspector}
             - {name: databases, mountPath: /var/lib/clamav}
+            {{- if .Values.podDeletionCost.enabled }}
             # The pod-deletion cost's token: the only one a pod of the release mounts.
             - {name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            {{- end }}
             {{- with $v.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -162,6 +170,7 @@ spec:
         - {name: inspector-socket, emptyDir: {sizeLimit: 1Mi}}
         - {name: databases, emptyDir: {sizeLimit: {{ $v.databaseSize }}}}
         - {name: scratch, emptyDir: {sizeLimit: {{ include "chitonscan.scratchSize" . }}}}
+        {{- if .Values.podDeletionCost.enabled }}
         - name: kube-token
           projected:
             sources:
@@ -173,6 +182,7 @@ spec:
                   items:
                     - {path: namespace, fieldRef: {fieldPath: metadata.namespace}}
                     - {path: pod-name, fieldRef: {fieldPath: metadata.name}}
+        {{- end }}
         - name: freshclam-config
           configMap:
             name: {{ include "chitonscan.fullname" . }}-freshclam

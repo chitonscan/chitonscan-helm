@@ -1,0 +1,123 @@
+# An example NetworkPolicy set for a ChitonScan release, to adapt. The chart does not render it.
+#
+# The standard NetworkPolicy API cannot name host names, so every address below is an IP range: look up the ranges of
+# your stores, identity provider, external hosts and ClamAV CDN, and keep them current. Every value marked CHANGE is
+# specific to a cluster. Set the namespace to the release's, and `instance` to the release name.
+#
+# One default deny for the release's pods, then one policy per role with the connections of docs/deployment.md.
+# If Prometheus scrapes /metrics, also allow it in on 9090 to each role.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-default-deny}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-ingress}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: ingress}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway-system}}  # CHANGE: the gateway's namespace, and add its pod labels as a podSelector if it shares the namespace
+      ports: [{port: 8080}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: web}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}  # CHANGE: KEDA's namespace
+      ports: [{port: 9090}]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.10/32}}]  # CHANGE: Valkey's address and port
+      ports: [{port: 6379}]
+    - to: [{ipBlock: {cidr: 192.0.2.20/32}}]  # CHANGE: PostgreSQL's address and port
+      ports: [{port: 5432}]
+    - to: [{ipBlock: {cidr: 192.0.2.30/32}}]  # CHANGE: the S3 service's address and port
+      ports: [{port: 443}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-web}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: web}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway-system}}  # CHANGE: the gateway's namespace, and add its pod labels as a podSelector if it shares the namespace
+      ports: [{port: 8080}]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.10/32}}]  # CHANGE: Valkey's address and port
+      ports: [{port: 6379}]
+    - to: [{ipBlock: {cidr: 192.0.2.20/32}}]  # CHANGE: PostgreSQL's address and port
+      ports: [{port: 5432}]
+    - to: [{ipBlock: {cidr: 192.0.2.30/32}}]  # CHANGE: the S3 service's address and port
+      ports: [{port: 443}]
+    - to: [{ipBlock: {cidr: 192.0.2.40/32}}]  # CHANGE: the identity provider's address; drop this rule without OIDC
+      ports: [{port: 443}]
+    - to: [podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: ingress}}, podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: worker}}]
+      ports: [{port: 9090}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-worker}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: worker}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: web}}
+      ports: [{port: 9090}]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.10/32}}]  # CHANGE: Valkey's address and port
+      ports: [{port: 6379}]
+    - to: [{ipBlock: {cidr: 192.0.2.20/32}}]  # CHANGE: PostgreSQL's address and port
+      ports: [{port: 5432}]
+    - to: [{ipBlock: {cidr: 192.0.2.30/32}}]  # CHANGE: the S3 service's address and port
+      ports: [{port: 443}]
+    - to: [podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: mirror}}]
+      ports: [{port: 8443}]
+    - to: [{ipBlock: {cidr: 203.0.113.0/24}}]  # CHANGE: the ranges of the artefact and callback hosts
+      ports: [{port: 443}]  # CHANGE: the ports of config.net.egress_ports
+    - to: [{ipBlock: {cidr: 192.0.2.50/32}}]  # CHANGE: the API server's address; drop this rule unless podDeletionCost.enabled
+      ports: [{port: 6443}]  # CHANGE: the API server's own port (often 6443), not the kubernetes Service's 443
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-mirror}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: mirror}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: worker}}
+      ports: [{port: 8443}]
+  egress:
+    - to: [{ipBlock: {cidr: 198.51.100.0/24}}]  # CHANGE: the ClamAV CDN's ranges
+      ports: [{port: 443}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-migrate}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: migrate}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.20/32}}]  # CHANGE: PostgreSQL's address and port
+      ports: [{port: 5432}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]

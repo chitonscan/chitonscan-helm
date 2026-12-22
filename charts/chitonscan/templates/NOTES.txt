@@ -1,5 +1,7 @@
-ChitonScan {{ .Chart.AppVersion }} is installed as {{ .Release.Name }}. It needs Kubernetes 1.30 or later: 1.30 is the
-first release in which ValidatingAdmissionPolicy is stable, and native sidecars are enabled by default from 1.29.
+ChitonScan {{ .Chart.AppVersion }} is installed as {{ .Release.Name }}. It needs Kubernetes 1.30 or later: native
+sidecars, which the worker pod uses, are enabled by default from 1.29.
+
+The chart creates no certificates, network policies, routes or database setup; they are yours (see docs/deployment.md).
 
 The default administrator is `admin`. On a new installation its password is in the Secret {{ .Release.Name }}-initial-admin:
 

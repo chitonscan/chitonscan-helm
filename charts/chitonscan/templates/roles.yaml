@@ -19,8 +19,14 @@ spec:
     metadata:
       labels:
         {{- include "chitonscan.selector" (dict "root" $ "role" $role) | nindent 8 }}
+        {{- with $.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         checksum/config: {{ include "chitonscan.deploymentFile" (dict "root" $) | sha256sum }}
+        {{- with $.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false

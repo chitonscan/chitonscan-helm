@@ -44,9 +44,10 @@ app.kubernetes.io/component: {{ .role }}
 {{- end -}}
 {{- end -}}
 
-{{/* Names of the Services and of the certificates' Secrets. */}}
+{{/* The name of a Service, and of the operator's TLS Secret of a role. */}}
 {{- define "chitonscan.svc" -}}{{ printf "%s-%s" (include "chitonscan.fullname" .root) .role }}{{- end -}}
-{{- define "chitonscan.tlsSecret" -}}{{ printf "%s-%s-tls" (include "chitonscan.fullname" .root) .role }}{{- end -}}
+{{- define "chitonscan.tlsSecret" -}}{{ index .root.Values.secrets.tls .role }}{{- end -}}
+
 
 {{/* Where the mirror is reached from the workers. */}}
 {{- define "chitonscan.mirrorURL" -}}
@@ -194,58 +195,7 @@ content model process a walk may have, for each slot. At the defaults it is the 
 {{- end }}
 {{- end -}}
 
-{{/* The labels every pod of the release has. */}}
-{{- define "chitonscan.instanceLabels" -}}
-app.kubernetes.io/name: {{ .Chart.Name }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-{{- end -}}
-
-{{/* The pods of a role, as a peer. Call with (dict "root" . "role" "web"). */}}
-{{- define "chitonscan.rolePeer" -}}
-- podSelector:
-    matchLabels:
-      {{- include "chitonscan.selector" . | nindent 6 }}
-{{- end -}}
-
-{{/* An address or a range, if it is one: a host name is not, and no policy can name it. */}}
-{{- define "chitonscan.isRange" -}}
-{{- if or (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/[0-9]{1,2})?$" .) (and (contains ":" .) (regexMatch "^[0-9a-fA-F:.]+(/[0-9]{1,3})?$" .)) -}}yes{{- end -}}
-{{- end -}}
-
-{{/* The addresses a pod may reach outside the cluster: everything but the cluster's ranges and net.deny, in each
-family. Call with the root context; it writes the ipBlock entries as peers. */}}
-{{- define "chitonscan.outside" -}}
-{{- $excl := concat .Values.config.net.cluster_ranges .Values.config.net.deny | uniq -}}
-{{- $v4 := list -}}
-{{- $v6 := list -}}
-{{- range $excl -}}
-{{- if contains ":" . -}}{{- $v6 = append $v6 . -}}{{- else -}}{{- $v4 = append $v4 . -}}{{- end -}}
-{{- end }}
-- ipBlock:
-    cidr: 0.0.0.0/0
-    {{- with $v4 }}
-    except:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}
-- ipBlock:
-    cidr: ::/0
-    {{- with $v6 }}
-    except:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}
-{{- end -}}
-
-{{/* Refuse a network policy that is on without an endpoint it needs. */}}
-{{- define "chitonscan.checkPolicy" -}}
-{{- $np := .Values.networkPolicy -}}
-{{- if $np.enabled -}}
-{{- range $k := list "gateway" "postgres" "valkey" "s3" "kubeAPI" -}}
-{{- if not (index $np $k).peers -}}{{- fail (printf "networkPolicy.%s.peers is required while networkPolicy.enabled is true" $k) -}}{{- end -}}
-{{- end -}}
-{{- range $a := $.Values.config.net.allow -}}
-{{- if not (include "chitonscan.isRange" $a) -}}{{- fail (printf "config.net.allow has the host name %q, which a network policy cannot name, so fetches to it would hang: give its address range, or set networkPolicy.enabled to false" $a) -}}{{- end -}}
-{{- end -}}
-{{- if and $.Values.config.oidc.issuer (not $np.oidc.peers) -}}{{- fail "networkPolicy.oidc.peers is required while config.oidc.issuer is set" -}}{{- end -}}
-{{- if and $.Values.mirror.url (not $np.mirror.peers) -}}{{- fail "networkPolicy.mirror.peers is required while mirror.url is set" -}}{{- end -}}
-{{- end -}}
+{{/* Refuse a mirror of the chart's own without its TLS Secret. */}}
+{{- define "chitonscan.checkTLS" -}}
+{{- if and (not .Values.mirror.url) (not .Values.secrets.tls.mirror) -}}{{- fail "secrets.tls.mirror is required unless mirror.url is set" -}}{{- end -}}
 {{- end -}}
