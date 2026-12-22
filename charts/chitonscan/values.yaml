@@ -134,9 +134,10 @@ worker:
     clamd:
       requests: {cpu: "1", memory: 3Gi}
       limits: {memory: 3Gi}
+    # freshclam peaks while it verifies a new database, at 221 MiB for main, so its limit is above its request.
     freshclam:
       requests: {cpu: 50m, memory: 128Mi}
-      limits: {memory: 128Mi}
+      limits: {memory: 384Mi}
   # Limits of the pod's emptyDir volumes. Unset, the inspector's scratch is, for each slot, 8 GiB (the RAR command's
   # limit) and the largest artefact, 4 GiB.
   scratchSize: ""

@@ -64,7 +64,8 @@ admission policy of your own to narrow it.
 
 ## Sizing
 
-Memory limits equal requests. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The
+Memory limits equal requests, except freshclam's: 128 MiB requested and 384 MiB allowed, since it peaks only while it
+verifies a new database. The worker's is 512 MiB for each of `config.worker.slots`, at least 1 GiB. The
 inspector's is 608 MiB and 20 MiB for each of `slots` × `walk_checks`, which is 768 MiB at the defaults. The
 inspector's scratch is 12 GiB for each slot. Set `worker.resources.chitond`, `worker.resources.inspector` or
 `worker.scratchSize` to override them; a small disk needs a lower `scratchSize` and fewer slots.

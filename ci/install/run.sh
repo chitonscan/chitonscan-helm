@@ -24,6 +24,8 @@ started=$SECONDS
 diagnose() {
 	printf '\n==== state at the failure ====\n'
 	kubectl get pods,jobs,pvc -A -o wide 2>&1 || true
+	printf '\n---- how each container last ended ----\n'
+	kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{range .status.initContainerStatuses[*]}  {.name}: restarts {.restartCount}, last {.lastState.terminated.reason} exit {.lastState.terminated.exitCode}{"\n"}{end}{range .status.containerStatuses[*]}  {.name}: restarts {.restartCount}, last {.lastState.terminated.reason} exit {.lastState.terminated.exitCode}{"\n"}{end}{end}' 2>&1 || true
 	printf '\n---- the mirror'"'"'s logs ----\n'
 	kubectl -n "$NS" logs -l "app.kubernetes.io/component=mirror" --all-containers --tail=40 2>&1 || true
 	for ns in "$NS" deps; do
@@ -32,6 +34,7 @@ diagnose() {
 				printf '\n---- %s/%s ----\n' "$ns" "$p"
 				kubectl -n "$ns" describe "$p" 2>&1 | tail -40 || true
 				kubectl -n "$ns" logs "$p" --all-containers --tail=40 2>&1 || true
+				kubectl -n "$ns" logs "$p" --all-containers --previous --tail=20 2>&1 || true
 			fi
 		done
 	done

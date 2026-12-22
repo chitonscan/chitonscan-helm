@@ -78,6 +78,10 @@ holds "$worker" 'until freshclam --config-file' "freshclam fetches until one suc
 holds "$worker" '{name: CURL_CA_BUNDLE, value: /etc/mirror-ca/ca.crt}' "freshclam trusts the mirror's issuer"
 holds "$worker" 'secretName: tls-mirror' "freshclam reads the ca.crt of the mirror's TLS Secret"
 holds "$worker" '{name: TZ, value: UTC}' "clamd runs in UTC"
+holds "$(renderall --show-only templates/configmap.yaml)" 'TestDatabases no' "freshclam does not load each new database to test it"
+freshclam=$(awk '/^        - name: / { on = ($3 == "freshclam") } on' <<<"$worker")
+holds "$freshclam" 'memory: 128Mi' "freshclam requests 128 MiB"
+holds "$freshclam" 'memory: 384Mi' "freshclam may use 384 MiB"
 
 # Stop: the grace period of each role is the design's table: ingress 300, worker 24 h and five minutes, web and the
 # mirror the Kubernetes default.
