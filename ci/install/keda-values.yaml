@@ -1,0 +1,11 @@
+# KEDA's chart values for the install test: the certificate authority that signed ingress's certificate is mounted from a
+# Secret in KEDA's namespace, and its directory is given to the operator, as the chart's README says to do.
+certificates:
+  operator:
+    caDirs: [/custom/ca]
+volumes:
+  keda:
+    extraVolumes:
+      - {name: ci-ca, secret: {secretName: ci-ca}}
+    extraVolumeMounts:
+      - {name: ci-ca, mountPath: /custom/ca, readOnly: true}

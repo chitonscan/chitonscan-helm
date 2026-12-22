@@ -62,6 +62,18 @@ nothing else.
 worker's own code is what keeps it to its Pod and to that annotation. Enable it only where that is acceptable, or add an
 admission policy of your own to narrow it.
 
+## Autoscaling
+
+Off by default (`autoscaling.enabled`). When on, the chart renders a KEDA `ScaledObject` for the workers, one for
+ingress and one for web, with the minimum and maximum of `autoscaling.<role>`, and leaves `replicas` out of those three
+Deployments, so that KEDA owns them. KEDA is yours: install it first, and the cluster must serve resource metrics, which
+web's `cpu` trigger at 70% needs. The workers (target 1 for each replica) and ingress (target 200 requests a second for
+each replica) read ingress's `/status` at `https://<release>-chitonscan-ingress.<namespace>.svc:9090/status`, so KEDA's
+operator must be allowed to reach that port and must trust the issuer of ingress's certificate, which has to name that
+Service. KEDA trusts the system roots and the directories its operator is given with `--ca-dir`: with its Helm chart, set
+`certificates.operator.caDirs` to a directory, and mount a Secret that holds your issuer's CA certificate there with
+`volumes.keda.extraVolumes` and `volumes.keda.extraVolumeMounts`.
+
 ## Sizing
 
 Memory limits equal requests, except freshclam's: 128 MiB requested and 384 MiB allowed, since it peaks only while it
@@ -77,8 +89,9 @@ result and the example network policies against their schemas, checks that each 
 name, and checks what the render must and must not contain: the worker pod's commands, each role's grace period, the
 token and the Role only with the pod-deletion cost, and none of what the chart
 leaves to you. It needs `helm` and `docker`. The install test, `ci/install/run.sh`, installs the chart in a kind cluster
-with the three stores and `openssl` certificates, waits for every role, signs in as the initial administrator, scans the
-EICAR test file and a clean file through ingress, and upgrades once; CI runs it.
+with the three stores, KEDA and `openssl` certificates, waits for every role, signs in as the initial administrator, scans
+the EICAR test file and a clean file through ingress, checks that KEDA reads the figures it scales on, and upgrades once;
+CI runs it.
 
 ## Licence
 

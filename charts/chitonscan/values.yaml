@@ -102,6 +102,15 @@ podLabels: {}
 podDeletionCost:
   enabled: false
 
+# Off by default. When on, the chart renders a KEDA ScaledObject for the workers, one for ingress and one for web, and
+# leaves `replicas` out of their Deployments, so that KEDA owns them (see README). The workers follow `demand` and ingress
+# `requestsPerSecond`, both read from ingress's /status; web follows its CPU.
+autoscaling:
+  enabled: false
+  worker: {minReplicas: 2, maxReplicas: 20}
+  ingress: {minReplicas: 2, maxReplicas: 10}
+  web: {minReplicas: 2, maxReplicas: 6}
+
 ingress:
   replicas: 2
   terminationGracePeriodSeconds: 300

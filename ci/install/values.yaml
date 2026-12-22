@@ -25,3 +25,9 @@ worker:
   replicas: 2
   resources:
     clamd: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 3Gi}}
+# KEDA owns the replicas. The minimum and the maximum are the same, since one node holds no more.
+autoscaling:
+  enabled: true
+  worker: {minReplicas: 2, maxReplicas: 2}
+  ingress: {minReplicas: 1, maxReplicas: 1}
+  web: {minReplicas: 1, maxReplicas: 1}

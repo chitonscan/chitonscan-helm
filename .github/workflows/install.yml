@@ -23,11 +23,16 @@ jobs:
             kube: "1.30"
             node: kindest/node:v1.30.13@sha256:397209b3d947d154f6641f2d0ce8d473732bd91c87d9575ade99049aa33cd648
             kind_sha: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+            # The KEDA release tested for that Kubernetes version, and the sha256 of its chart.
+            keda_version: "2.17.3"
+            keda_sha: 424f824451b69766ec509fafedd41b760e695b980864baf4da1d52e7e8e1451e
           - arch: arm64
             runner: ubuntu-24.04-arm
             kube: "1.34"
             node: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
             kind_sha: 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+            keda_version: "2.21.2"
+            keda_sha: 29e054e2e65804f60c2dc988c0f0f3963217f36785051d558ef7933b806cb622
     steps:
       # actions/checkout v6.1.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -88,4 +93,6 @@ jobs:
       - name: The install test
         env:
           SEED_DIR: ${{ github.workspace }}/seed
+          KEDA_VERSION: ${{ matrix.keda_version }}
+          KEDA_SHA256: ${{ matrix.keda_sha }}
         run: ci/install/run.sh '${{ matrix.node }}'
