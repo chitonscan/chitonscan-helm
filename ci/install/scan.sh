@@ -57,14 +57,19 @@ expect_status() {
 # factor the first sign-in requires, changes the password when it must be changed, makes a token through the UI API,
 # and leaves it in $token.
 admin_token() {
-	local password new status secret
+	local password new status secret pending enrol must_change
 	password=$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | base64 -d)
 	rm -f "$work/jar"
 	status=$(web_call -X POST -H 'Content-Type: application/json' \
 		-d "$(jq -cn --arg p "$password" '{username: "admin", password: $p}')" "$(web_url /auth/local)")
 	expect_status 'the administrator signs in' 200 "$status"
-	if [ "$(jq -r .mfaPending "$work/body")" = true ]; then
-		[ "$(jq -r .enrol "$work/body")" = true ] || fail 'the administrator has a second factor already, in a new installation'
+	# What the sign-in says is read before the next call: the UI API refuses everything but the second factor and the
+	# password while either is owed, /ui/api/me included.
+	pending=$(jq -r .mfaPending "$work/body")
+	enrol=$(jq -r .enrol "$work/body")
+	must_change=$(jq -r .passwordChange "$work/body")
+	if [ "$pending" = true ]; then
+		[ "$enrol" = true ] || fail 'the administrator has a second factor already, in a new installation'
 		status=$(web_call -X POST "$(web_url /auth/mfa/enrol)")
 		expect_status 'the second factor is started' 200 "$status"
 		secret=$(jq -r .secret "$work/body")
@@ -72,14 +77,13 @@ admin_token() {
 			"$(web_url /auth/mfa/confirm)")
 		expect_status 'the second factor is confirmed' 200 "$status"
 	fi
-	status=$(web_call "$(web_url /ui/api/me)")
-	if [ "$status" = 200 ] && [ "$(jq -r .passwordChange "$work/body")" = true ]; then
+	if [ "$must_change" = true ]; then
 		new=$(openssl rand -hex 16)
 		status=$(web_call -X POST -H 'Content-Type: application/json' \
 			-d "$(jq -cn --arg c "$password" --arg n "$new" '{current: $c, new: $n}')" "$(web_url /ui/api/me/password)")
 		expect_status 'the password is changed' 204 "$status"
-		status=$(web_call "$(web_url /ui/api/me)")
 	fi
+	status=$(web_call "$(web_url /ui/api/me)")
 	expect_status 'the signed-in administrator is read' 200 "$status"
 	[ "$(jq -r .passwordChange "$work/body")" = false ] || fail 'the administrator must still change the password'
 	status=$(web_call -X POST -H 'Content-Type: application/json' \
