@@ -3,7 +3,7 @@
 # and sends a file the signatures call infected and a clean one to ingress. Sourced by run.sh, after lib.sh; it needs
 # $work (the directory with ca.crt), curl, jq, openssl and od. Nothing here prints a password, a seed or a token.
 
-: "${work:?run.sh makes the work directory}"
+# shellcheck disable=SC2154 # $work is made by run.sh before any of this runs
 web_port=18080
 ingress_port=18081
 forwards=()
@@ -116,6 +116,7 @@ scan_outcome() {
 # scan_through_release: the checks. The EICAR test file is written here in two pieces, so that this file is not one.
 scan_through_release() {
 	local eicar_a eicar_b
+	: "${work:?run.sh makes the work directory}"
 	forward_start
 	until_ok 60 'web answers through its port-forward' web_answers
 	until_ok 60 'ingress answers through its port-forward' ingress_answers
