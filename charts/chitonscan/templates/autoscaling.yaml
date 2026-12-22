@@ -1,0 +1,46 @@
+{{- /* KEDA ScaledObjects, with autoscaling.enabled only. The Deployments leave their replicas out then. The workers and
+ingress read ingress's /status, on the ops port, by the Service's name; web follows its CPU. */ -}}
+{{- if .Values.autoscaling.enabled }}
+{{- $full := include "chitonscan.fullname" . }}
+{{- $status := printf "https://%s-ingress.%s.svc:9090/status" $full .Release.Namespace }}
+{{- range $role := list "worker" "ingress" "web" }}
+{{- $a := index $.Values.autoscaling $role }}
+{{- if lt (int $a.maxReplicas) (int $a.minReplicas) }}
+{{- fail (printf "autoscaling.%s.maxReplicas (%d) is below minReplicas (%d)" $role (int $a.maxReplicas) (int $a.minReplicas)) }}
+{{- end }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $full }}-{{ $role }}
+  labels:
+    {{- include "chitonscan.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  scaleTargetRef:
+    name: {{ $full }}-{{ $role }}
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  {{- if eq $role "worker" }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  {{- end }}
+  triggers:
+    {{- if eq $role "web" }}
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"
+    {{- else }}
+    - type: metrics-api
+      metricType: AverageValue
+      metadata:
+        url: {{ $status | quote }}
+        valueLocation: {{ ternary "demand" "requestsPerSecond" (eq $role "worker") }}
+        targetValue: {{ ternary "1" "200" (eq $role "worker") | quote }}
+    {{- end }}
+{{- end }}
+{{- end }}

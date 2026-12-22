@@ -62,6 +62,18 @@ nothing else.
 worker's own code is what keeps it to its Pod and to that annotation. Enable it only where that is acceptable, or add an
 admission policy of your own to narrow it.
 
+## Autoscaling
+
+Off by default (`autoscaling.enabled`). When on, the chart renders a KEDA `ScaledObject` for the workers, one for
+ingress and one for web, with the minimum and maximum of `autoscaling.<role>`, and leaves `replicas` out of those three
+Deployments, so that KEDA owns them. KEDA is yours: install it first, and the cluster must serve resource metrics, which
+web's `cpu` trigger at 70% needs. The workers (target 1 for each replica) and ingress (target 200 requests a second for
+each replica) read ingress's `/status` at `https://<release>-chitonscan-ingress.<namespace>.svc:9090/status`, so KEDA's
+operator must be allowed to reach that port and must trust the issuer of ingress's certificate, which has to name that
+Service. KEDA trusts the system roots and the directories its operator is given with `--ca-dir`: with its Helm chart, set
+`certificates.operator.caDirs` to a directory, and mount a Secret that holds your issuer's CA certificate there with
+`volumes.keda.extraVolumes` and `volumes.keda.extraVolumeMounts`.
+
 ## Sizing
 
 Memory limits equal requests, except freshclam's: 128 MiB requested and 384 MiB allowed, since it peaks only while it

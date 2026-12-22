@@ -17,8 +17,8 @@ helm lint "$chart" -f "$values" --strict
 # renderall ARGS...: the whole chart, rendered with the check values.
 renderall() { helm template r "$chart" -f "$values" --namespace ns "$@"; }
 
-# Everything the chart can render: the pod-deletion cost and the pods' labels and annotations.
-all_on=(--set podDeletionCost.enabled=true --set podAnnotations.a=b --set podLabels.l=m)
+# Everything the chart can render: the pod-deletion cost, the autoscaling and the pods' labels and annotations.
+all_on=(--set podDeletionCost.enabled=true --set podAnnotations.a=b --set podLabels.l=m --set autoscaling.enabled=true)
 
 for v in 1.30.0 1.34.0; do
   echo "render for Kubernetes $v"
@@ -61,6 +61,10 @@ refuses "'tls' not allowed" "an issuer, which the chart no longer takes" --set '
 refuses 'rar_command' "a RAR command with no volume" --set 'config.archive.rar_command=/opt/rar/rar'
 refuses 'rar_command' "a RAR command outside the mount" \
   --set 'config.archive.rar_command=/usr/bin/rar' --set 'rar.volume.emptyDir.sizeLimit=1Gi'
+refuses 'below minReplicas' "an autoscaling maximum below its minimum" \
+  --set autoscaling.enabled=true --set autoscaling.worker.minReplicas=5 --set autoscaling.worker.maxReplicas=3
+refuses 'minReplicas' "an autoscaling minimum of none" --set autoscaling.worker.minReplicas=0
+refuses "'nonsense' not allowed" "an unknown autoscaling key" --set 'autoscaling.nonsense=1'
 
 # holds TEXT NEEDLE WHAT / lacks TEXT NEEDLE WHAT: a fixed string is, or is not, in the rendered TEXT.
 holds() {
@@ -149,6 +153,48 @@ expect_replicas() {
 expect_replicas worker 2
 expect_replicas ingress 2
 expect_replicas web 2
+# With autoscaling on, KEDA owns the replicas: the three Deployments leave them out.
+expect_replicas worker '' --set autoscaling.enabled=true
+expect_replicas ingress '' --set autoscaling.enabled=true
+expect_replicas web '' --set autoscaling.enabled=true
+
+# Autoscaling: a ScaledObject for each of the workers, ingress and web with autoscaling on, and none otherwise.
+lacks "$(renderall)" 'kind: ScaledObject' "a ScaledObject, with autoscaling off"
+# scaled ROLE ARGS...: the role's ScaledObject, from the render with autoscaling on.
+scaled() {
+  local role=$1
+  shift
+  renderall --set autoscaling.enabled=true "$@" --show-only templates/autoscaling.yaml |
+    awk -v want="name: r-chitonscan-$role" '/^---$/ { on = 0 } $0 == "  " want { on = 1 } on' |
+    cat
+}
+status_url='url: "https://r-chitonscan-ingress.ns.svc:9090/status"'
+worker=$(scaled worker)
+holds "$worker" 'name: r-chitonscan-worker' "the workers have a ScaledObject"
+holds "$worker" '    name: r-chitonscan-worker' "the workers' ScaledObject scales its own Deployment"
+holds "$worker" "$status_url" "the workers read ingress's /status on port 9090 by the Service's name"
+holds "$worker" 'valueLocation: demand' "the workers follow demand"
+holds "$worker" 'targetValue: "1"' "the workers' target is 1 for each replica"
+holds "$worker" 'stabilizationWindowSeconds: 300' "the workers scale down after 5 minutes"
+holds "$worker" 'minReplicaCount: 2' "the workers' minimum is 2"
+holds "$worker" 'maxReplicaCount: 20' "the workers' maximum is 20"
+ingress=$(scaled ingress)
+holds "$ingress" 'name: r-chitonscan-ingress' "ingress has a ScaledObject"
+holds "$ingress" '    name: r-chitonscan-ingress' "ingress's ScaledObject scales its own Deployment"
+holds "$ingress" "$status_url" "ingress reads its own /status on port 9090 by the Service's name"
+holds "$ingress" 'valueLocation: requestsPerSecond' "ingress follows requestsPerSecond"
+holds "$ingress" 'targetValue: "200"' "ingress's target is 200 for each replica"
+lacks "$ingress" 'stabilizationWindowSeconds' "a scale-down window on ingress"
+web=$(scaled web)
+holds "$web" 'name: r-chitonscan-web' "web has a ScaledObject"
+holds "$web" '    name: r-chitonscan-web' "web's ScaledObject scales its own Deployment"
+holds "$web" 'type: cpu' "web follows its CPU"
+holds "$web" 'value: "70"' "web's CPU target is 70%"
+lacks "$web" 'metrics-api' "a metrics-api trigger on web"
+holds "$(scaled worker --set autoscaling.worker.minReplicas=3 --set autoscaling.worker.maxReplicas=7)" 'minReplicaCount: 3' \
+  "autoscaling.worker.minReplicas is the minimum"
+holds "$(scaled worker --set autoscaling.worker.minReplicas=3 --set autoscaling.worker.maxReplicas=7)" 'maxReplicaCount: 7' \
+  "autoscaling.worker.maxReplicas is the maximum"
 
 # What the chart does not render, whatever its values.
 everything=$(renderall "${all_on[@]}")
