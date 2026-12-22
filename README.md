@@ -22,6 +22,15 @@ The chart creates none of these, nor network policies or admission policies, and
 to; see [the deployment page](docs/deployment.md), which has an [example set of network
 policies](docs/examples/networkpolicy.yaml) to adapt.
 
+## Install
+
+The chart is published to ghcr.io as an OCI artifact. With your values in `values.yaml`:
+
+```sh
+helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.1 \
+  --namespace chitonscan --create-namespace -f values.yaml
+```
+
 ## Values
 
 `charts/chitonscan/values.yaml` lists every value, and `values.schema.json` refuses an install without the required
@@ -92,6 +101,12 @@ leaves to you. It needs `helm` and `docker`. The install test, `ci/install/run.s
 with the three stores, KEDA and `openssl` certificates, waits for every role, signs in as the initial administrator, scans
 the EICAR test file and a clean file through ingress, checks that KEDA reads the figures it scales on, and upgrades once;
 CI runs it.
+
+## Releases
+
+Pushing a tag `vX.Y.Z` on `main` publishes the chart: the `release` workflow checks that the tag names the chart's
+`version` (`X.Y.Z`), runs `scripts/check.sh`, then packages the chart and pushes it to `oci://ghcr.io/chitonscan/charts`.
+`appVersion` is the tag of the images the chart installs by default.
 
 ## Licence
 
