@@ -142,15 +142,19 @@ admin_sum=$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | s
 # The signatures the workers use are put on the mirror's volume from here; no step waits for the mirror's own update.
 # On a miss, the mirror image fetches them as it does in the cluster: `cvd update` is what mirror-update runs, once and
 # into the seed directory, which the workflow caches.
+# seeded: the three databases are in the seed directory.
+seeded() {
+	for db in main daily bytecode; do [ -s "$seed/db/$db.cvd" ] || return 1; done
+}
 step "the mirror's volume is filled from the test"
 mkdir -p "$seed/db" "$seed/log"
-if ! for db in main daily bytecode; do [ -s "$seed/db/$db.cvd" ] || exit 1; done; then
+if ! seeded; then
 	docker run --rm --cpus=2 --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
 		--tmpfs /tmp -v "$seed":/data --entrypoint sh ci.local/mirror:ci -c '
 			[ -f /data/config.json ] || cvd config set --config /data/config.json --dbdir /data/db --logdir /data/log || exit 1
 			cvd update --config /data/config.json'
 fi
-for db in main daily bytecode; do [ -s "$seed/db/$db.cvd" ] || fail "the mirror image fetched no $db.cvd"; done
+seeded || fail 'the mirror image fetched no databases'
 k apply -f - <<YAML
 apiVersion: v1
 kind: Pod
