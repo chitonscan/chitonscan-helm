@@ -55,6 +55,7 @@ refuses 'secrets.tls.mirror' "no mirror TLS Secret while the chart runs the mirr
 refuses 'migrate' "no migrations Secret" --set 'secrets.database.migrate='
 refuses 'encryption' "no encryption Secret" --set 'secrets.encryption='
 refuses 'oidc' "an OIDC issuer without its Secret" --set 'config.oidc.issuer=https://idp.example.test'
+refuses 'groups_claim' "administrator groups without a groups claim" --set 'config.oidc.admin_groups={ops}'
 refuses "'nonsense' not allowed" "an unknown key" --set 'config.nonsense=1'
 refuses "'nonsense' not allowed" "an unknown top-level key" --set 'nonsense=1'
 refuses "'tls' not allowed" "an issuer, which the chart no longer takes" --set 'tls.issuerRef.name=issuer'

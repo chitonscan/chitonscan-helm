@@ -208,9 +208,57 @@
             },
             "groups_claim": {
               "type": "string"
+            },
+            "admin_groups": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "account_admin_groups": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "admin_groups"
+                ],
+                "properties": {
+                  "admin_groups": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "account_admin_groups"
+                ],
+                "properties": {
+                  "account_admin_groups": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "groups_claim"
+            ],
+            "properties": {
+              "groups_claim": {
+                "minLength": 1
+              }
+            }
+          }
         },
         "archive": {
           "type": "object",

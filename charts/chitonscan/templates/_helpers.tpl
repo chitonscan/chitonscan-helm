@@ -126,6 +126,10 @@ content model process a walk may have, for each slot. At the defaults it is the 
 {{- $_ := set $own "oidc" (dict "client_secret_file" "/etc/chitond/secrets/oidc/client-secret") -}}
 {{- end -}}
 {{- $file := mustMergeOverwrite (deepCopy $r.Values.config) $own -}}
+{{- /* Left out when empty: a chitond from before they existed refuses keys it does not know. */ -}}
+{{- range list "admin_groups" "account_admin_groups" -}}
+{{- if not (index $file.oidc .) -}}{{- $_ := unset $file.oidc . -}}{{- end -}}
+{{- end -}}
 {{- toYaml $file -}}
 {{- end -}}
 

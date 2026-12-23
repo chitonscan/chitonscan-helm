@@ -64,6 +64,11 @@ config:
     issuer: ""
     client_id: ""
     groups_claim: ""
+    # Values of the groups claim that make a user an administrator, and an account administrator. Whoever manages these
+    # groups at the provider then decides who administers ChitonScan. Empty: no claim can. They need groups_claim, and a
+    # chitond release later than v0.0.3, which refuses the keys.
+    admin_groups: []
+    account_admin_groups: []
   archive:
     rar_command: ""    # a path under rar.mountPath
   worker:

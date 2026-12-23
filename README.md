@@ -55,6 +55,12 @@ The chart creates one Secret, `<release>-initial-admin`, with the default admini
 install only; the notes say how to read it. `application` holds the initial application configuration, which the
 migrations Job writes with `chitond config apply`.
 
+**Administrators from the OIDC provider.** Off by default. `config.oidc.admin_groups` and
+`config.oidc.account_admin_groups` name values of the claim `config.oidc.groups_claim`; a user with any of them is an
+administrator, or an account administrator, from their first sign-in, and stops being one within five minutes of leaving
+the group. Set both for full administrators. Whoever can change those groups at the provider can then make ChitonScan
+administrators, and their second factor is the provider's to require: `auth.require_mfa` covers local users only.
+
 Beyond the settings, the chart offers `extraVolumes` and `extraVolumeMounts` (for CA files that `config` names),
 `podAnnotations` and `podLabels` for every pod, and each role's `nodeSelector`, `tolerations`, `affinity` and
 `topologySpreadConstraints`.
