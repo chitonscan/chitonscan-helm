@@ -2,9 +2,9 @@ apiVersion: v2
 name: chitonscan
 description: ChitonScan, a ClamAV-based file scanning service
 type: application
-version: 0.0.1
+version: 0.0.2
 # The tag of the chitond, inspector and mirror images: the version of the release the chart deploys.
-appVersion: v0.0.1
+appVersion: v0.0.2
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/chitonscan/chitonscan
 sources:

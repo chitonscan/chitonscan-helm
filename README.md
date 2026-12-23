@@ -27,7 +27,7 @@ policies](docs/examples/networkpolicy.yaml) to adapt.
 The chart is published to ghcr.io as an OCI artifact. With your values in `values.yaml`:
 
 ```sh
-helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.1 \
+helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.2 \
   --namespace chitonscan --create-namespace -f values.yaml
 ```
 

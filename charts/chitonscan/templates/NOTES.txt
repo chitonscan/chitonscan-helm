@@ -7,7 +7,7 @@ The default administrator is `admin`. On a new installation its password is in t
 
   kubectl --namespace {{ .Release.Namespace }} get secret {{ .Release.Name }}-initial-admin -o jsonpath='{.data.password}' | base64 -d
 
-Sign in, change it, enrol a second factor, then delete the Secret. Helm never changes or deletes it, and
+Sign in, change it, enrol a second factor if the sign-in asks for one, then delete the Secret. Helm never changes or deletes it, and
 `helm uninstall` leaves it.
 
 A worker that is told to stop finishes the tasks it is running first, for up to {{ .Values.worker.terminationGracePeriodSeconds }} seconds, so a

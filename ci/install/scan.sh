@@ -54,7 +54,7 @@ expect_status() {
 }
 
 # admin_token: signs in as the initial administrator with the password in the release's Secret, sets up the second
-# factor the first sign-in requires, changes the password when it must be changed, makes a token through the UI API,
+# factor if the sign-in asks for one, changes the password when it must be changed, makes a token through the UI API,
 # and leaves it in $token.
 admin_token() {
 	local password new status secret pending enrol must_change
