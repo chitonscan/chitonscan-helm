@@ -157,11 +157,17 @@ setup_done() { [ "$(k get pod setup-database -o jsonpath='{.status.phase}')" = S
 until_ok 120 'the database is set up' setup_done
 k delete pod setup-database --wait=true
 
-step 'install'
+step 'install; a Secret an earlier attempt left keeps its password'
+# A retried install finds the initial-admin Secret that the failed attempt made, which the account was made with. The
+# chart must keep its password when it makes the Secret again.
+retry_password=$(openssl rand -hex 16)
+k create secret generic "$REL-initial-admin" --from-literal=password="$retry_password"
 helm install "$REL" "$chart" --namespace "$NS" "${helm_values[@]}" --timeout 10m
 admin_uid=$(k get secret "$REL-initial-admin" -o jsonpath='{.metadata.uid}')
 admin_sum=$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | sha256sum)
 [ -n "$admin_uid" ] || fail 'no initial-admin Secret'
+[ "$(k get secret "$REL-initial-admin" -o jsonpath='{.data.password}' | base64 -d)" = "$retry_password" ] ||
+	fail 'a retried install made the initial-admin password again'
 
 # The signatures the workers use are put on the mirror's volume from here; no step waits for the mirror's own update.
 # On a miss, the mirror image fetches them as it does in the cluster: `cvd update` is what mirror-update runs, once and
