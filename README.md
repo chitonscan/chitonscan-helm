@@ -29,7 +29,7 @@ policies](docs/examples/networkpolicy.yaml) to adapt.
 The chart is published to ghcr.io as an OCI artifact. With your values in `values.yaml`:
 
 ```sh
-helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.6 \
+helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.7 \
   --namespace chitonscan --create-namespace -f values.yaml
 ```
 
@@ -58,7 +58,10 @@ kubectl --namespace chitonscan wait --for=condition=complete job/chitonscan-migr
 It returns early only on success. If the Job has failed, fix the cause and run `helm upgrade` again. From 0.0.5 that is
 safe, because the migration drops an unfinished index before it builds it.
 
-From an earlier version, first check `scans_received`, as an interrupted build of that index is not replaced.
+From 0.0.7 no check is needed: `chitond migrate` rebuilds any invalid index it finds, on every run, even when no
+migration is pending. Rebuilding a large index takes about as long as building it did, so keep the longer `--timeout`.
+
+Before 0.0.7, an interrupted build of `scans_received` was not replaced, so on an earlier version check it first.
 Connected to the database as `chitond_migrate`:
 
 ```sql
