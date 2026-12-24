@@ -93,7 +93,7 @@ secrets:
   s3: ""                                                      # key: credentials
   oidc: ""                                                    # key: client-secret; required when config.oidc.issuer is set
   # One TLS Secret for each role, from any issuer; keys tls.crt, tls.key and ca.crt. The certificate names the role's
-  # Service (<release>-<role>, and <service>.<namespace>.svc). mirror is not needed when mirror.url is set.
+  # Service (see the README for its name) and <service>.<namespace>.svc. mirror is not needed when mirror.url is set.
   tls: {ingress: "", web: "", worker: "", mirror: ""}
 
 # Added to every pod of the release (the migrations Job's too).

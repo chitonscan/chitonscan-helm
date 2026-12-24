@@ -88,8 +88,10 @@ The Secrets are yours, named in `secrets`:
 | `secrets.oidc`, when `config.oidc.issuer` is set | `client-secret` |
 | `secrets.tls.<role>` for `ingress`, `web`, `worker` and `mirror` (not needed when `mirror.url` is set) | `tls.crt`, `tls.key`, `ca.crt` |
 
-A TLS certificate names the role's Service, `<release>-chitonscan-<role>`, and its `.<namespace>.svc` form. Web trusts
-the `ca.crt` of its own Secret, and the workers' `freshclam` the `ca.crt` of the mirror's.
+A TLS certificate names the role's Service and its `.<namespace>.svc` form. The Service is `<release>-<role>` when the
+release name contains `chitonscan`, as in the install command above, and `<release>-chitonscan-<role>` otherwise. The
+part before `-<role>` is cut to 40 characters, and a `-` left at its end is dropped. Web trusts the `ca.crt` of its own
+Secret, and the workers' `freshclam` the `ca.crt` of the mirror's.
 
 The chart creates one Secret, `<release>-initial-admin`, with the default administrator's password, on the first
 install only; the notes say how to read it. `application` holds the initial application configuration, which the
@@ -123,7 +125,7 @@ Off by default (`autoscaling.enabled`). When on, the chart renders a KEDA `Scale
 ingress and one for web, with the minimum and maximum of `autoscaling.<role>`, and leaves `replicas` out of those three
 Deployments, so that KEDA owns them. KEDA is yours: install it first, and the cluster must serve resource metrics, which
 web's `cpu` trigger at 70% needs. The workers (target 1 for each replica) and ingress (target 200 requests a second for
-each replica) read ingress's `/status` at `https://<release>-chitonscan-ingress.<namespace>.svc:9090/status`, so KEDA's
+each replica) read ingress's `/status` at `https://<ingress Service>.<namespace>.svc:9090/status`, so KEDA's
 operator must be allowed to reach that port and must trust the issuer of ingress's certificate, which has to name that
 Service. KEDA trusts the system roots and the directories its operator is given with `--ca-dir`: with its Helm chart, set
 `certificates.operator.caDirs` to a directory, and mount a Secret that holds your issuer's CA certificate there with
