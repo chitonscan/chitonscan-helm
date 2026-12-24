@@ -56,9 +56,25 @@ kubectl --namespace chitonscan wait --for=condition=complete job/chitonscan-migr
 ```
 
 It returns early only on success. If the Job has failed, fix the cause and run `helm upgrade` again. From 0.0.5 that is
-safe, because the migration drops an unfinished index before it builds it. From an earlier version, first drop
-`scans_received` if it is invalid, as an interrupted build of that index is not replaced. To see whether the Job failed,
-and why:
+safe, because the migration drops an unfinished index before it builds it.
+
+From an earlier version, first check `scans_received`, as an interrupted build of that index is not replaced.
+Connected to the database as `chitond_migrate`:
+
+```sql
+SELECT indisvalid FROM pg_index
+WHERE indexrelid = to_regclass('scans_received');
+```
+
+If it gives `f`, rebuild the index before running `helm upgrade` again:
+
+```sql
+REINDEX INDEX CONCURRENTLY scans_received;
+```
+
+If it gives `t` or no row, there is nothing to do.
+
+To see whether the Job failed, and why:
 
 ```sh
 kubectl --namespace chitonscan get job chitonscan-migrate
