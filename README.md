@@ -13,7 +13,9 @@ the chart installs none of them. [docs/deployment.md](docs/deployment.md) shows 
   1.33.
 - PostgreSQL 16 or later with the database and the four login roles of the application's database access section
   created, Valkey 8 or later, and an S3 service with the bucket and its lifecycle rules. `chitond setup database` and
-  `chitond setup bucket` do the setup; you run them.
+  `chitond setup bucket` do the setup; you run them. The PostgreSQL server must have the `pg_trgm` extension available,
+  one of its contrib modules, for the versions of the application that index the scan list's search (database migration
+  `00010`); the migrations create the extension.
 - A TLS Secret for each of ingress, web, worker and the signature mirror, from any issuer.
 - A gateway or an ingress controller that sends `/v1` and `/metadefender` to the `ingress` Service on port 8080 and
   everything else to `web`.
@@ -30,6 +32,44 @@ The chart is published to ghcr.io as an OCI artifact. With your values in `value
 helm install chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version 0.0.5 \
   --namespace chitonscan --create-namespace -f values.yaml
 ```
+
+## Upgrading to the scan search index
+
+Database migration `00010` indexes the scan list's search. The migrations Job, a `pre-upgrade` hook, builds the index
+over every scan record, so the upgrade that applies it takes longer the more records there are. Scans carry on while it
+is built.
+
+As a guide, the build took 15 seconds for 1 million scan records on an amd64 machine, and 23 to 35 seconds on a 4-core
+arm64 board. `helm upgrade` waits 5 minutes unless told otherwise, so on a large installation give it longer:
+
+```sh
+helm upgrade chitonscan oci://ghcr.io/chitonscan/charts/chitonscan --version <version> \
+  --namespace chitonscan -f values.yaml --timeout 30m
+```
+
+**If `helm upgrade` times out, the migrations Job keeps running. Wait for it to complete before you run `helm upgrade`
+again.** The Job's hook policy is `before-hook-creation`, so running it early deletes the Job, and the index build
+starts again from the beginning. With a release named `chitonscan`, as above, the Job is `chitonscan-migrate`:
+
+```sh
+kubectl --namespace chitonscan wait --for=condition=complete job/chitonscan-migrate --timeout=30m
+```
+
+It returns early only on success. If the Job has failed, fix the cause and run `helm upgrade` again. From 0.0.5 that is
+safe, because the migration drops an unfinished index before it builds it. From an earlier version, first drop
+`scans_received` if it is invalid, as an interrupted build of that index is not replaced. To see whether the Job failed,
+and why:
+
+```sh
+kubectl --namespace chitonscan get job chitonscan-migrate
+kubectl --namespace chitonscan logs job/chitonscan-migrate -c migrate
+kubectl --namespace chitonscan logs job/chitonscan-migrate -c apply
+```
+
+`migrate` changes the schema, and `apply` then writes the initial configuration. `apply` has no logs until `migrate` has
+succeeded.
+
+The Job's pod is removed when the Job gives up, so after that its logs are only in your cluster's log collection.
 
 ## Values
 
