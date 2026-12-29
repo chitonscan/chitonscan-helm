@@ -1,5 +1,5 @@
 {{- /* KEDA ScaledObjects, with autoscaling.enabled only. The Deployments leave their replicas out then. The workers and
-ingress read ingress's /status, on the ops port, by the Service's name; web follows its CPU. */ -}}
+ingress read ingress's /status, on the ops port, by the Service's name; web follows its CPU; the copy worker reads `copies`. */ -}}
 {{- if .Values.autoscaling.enabled }}
 {{- $full := include "chitonscan.fullname" . }}
 {{- $status := printf "https://%s-ingress.%s.svc:9090/status" $full .Release.Namespace }}
@@ -42,5 +42,28 @@ spec:
         valueLocation: {{ ternary "demand" "requestsPerSecond" (eq $role "worker") }}
         targetValue: {{ ternary "1" "200" (eq $role "worker") | quote }}
     {{- end }}
+{{- end }}
+{{- /* The copy worker: none, or one while there is a copy to make. */}}
+{{- if .Values.copy.extraVolumes }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $full }}-copy
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: copy
+spec:
+  scaleTargetRef:
+    name: {{ $full }}-copy
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  triggers:
+    - type: metrics-api
+      metricType: AverageValue
+      metadata:
+        url: {{ $status | quote }}
+        valueLocation: copies
+        targetValue: "1"
 {{- end }}
 {{- end }}

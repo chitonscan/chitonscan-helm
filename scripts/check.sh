@@ -218,4 +218,79 @@ for want in 'l: m' 'a: b'; do
     fail=1
   fi
 done
+
+# The copy worker: rendered only where the operator gives it volumes.
+copy_on=(--set-json 'copy.extraVolumes=[{"name":"archive","persistentVolumeClaim":{"claimName":"archive"}}]'
+  --set-json 'copy.extraVolumeMounts=[{"name":"archive","mountPath":"/srv/archive"}]')
+lacks "$(renderall "${all_on[@]}")" 'app.kubernetes.io/component: copy' "a copy worker with no volumes"
+# only TEMPLATE ARGS...: one template, rendered with the copy worker's volumes.
+only() {
+  local t=$1
+  shift
+  renderall "${copy_on[@]}" "$@" --show-only "templates/$t.yaml"
+}
+for v in 1.30.0 1.34.0; do
+  echo "render with the copy worker for Kubernetes $v"
+  renderall --kube-version "$v" "${all_on[@]}" "${copy_on[@]}" --set 'secrets.storage={keys-a,keys-b}' |
+    docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$v" \
+      -schema-location default -schema-location "$crds" -
+done
+copy=$(only copy)
+holds "$copy" 'name: r-chitonscan-copy' "the copy worker is rendered with copy.extraVolumes"
+holds "$copy" '{name: CHITOND_ROLE, value: copy}' "it runs the copy role"
+holds "$copy" 'type: Recreate' "its strategy is Recreate"
+holds "$copy" 'claimName: archive' "it has the operator's volume"
+holds "$copy" 'mountPath: /srv/archive' "it mounts the operator's volume"
+holds "$copy" 'secretName: tls-worker' "it reads the worker's TLS Secret"
+holds "$copy" 'secretName: db-worker' "it reads the worker's database Secret"
+holds "$copy" 'secretName: vk-worker' "it reads the worker's Valkey Secret"
+lacks "$copy" 'fsGroup' "an fsGroup on the copy worker, which would change the operator's files"
+holds "$(only copy --set copy.podSecurityContext.fsGroup=70)" 'fsGroup: 70' "copy.podSecurityContext sets fsGroup"
+holds "$(only copy --set-json 'copy.podSecurityContext.supplementalGroups=[71]')" '- 71' \
+  "copy.podSecurityContext sets supplementalGroups"
+holds "$(only copy --set copy.podSecurityContext.fsGroup=70)" 'runAsUser: 65532' "the rest of the security context stays"
+got=$(renderall "${copy_on[@]}" | grep -c 'claimName: archive' || true)
+if [ "$got" -eq 1 ]; then echo "contains: the copy volumes in one pod only"; else
+  echo "MISSING: the copy volumes in one pod only (found $got)"; fail=1
+fi
+grace_copy=$(grep -F 'terminationGracePeriodSeconds:' <<<"$copy" | awk '{ print $2 }')
+if [ "$grace_copy" = 86700 ]; then echo "contains: the copy worker stops in 86700"; else
+  echo "MISSING: the copy worker stops in 86700 (got '$grace_copy')"; fail=1
+fi
+holds "$copy" '  replicas: 1' "the copy worker has one replica without autoscaling"
+lacks "$(only copy --set autoscaling.enabled=true)" '  replicas:' "replicas on the copy worker, with autoscaling"
+lacks "$copy" 'kind: Service' "a Service for the copy worker"
+scaledcopy=$(only autoscaling --set autoscaling.enabled=true |
+  awk '/^---$/ { on = 0 } $0 == "  name: r-chitonscan-copy" { on = 1 } on')
+holds "$scaledcopy" 'minReplicaCount: 0' "the copy worker scales from none"
+holds "$scaledcopy" 'maxReplicaCount: 1' "the copy worker scales to one at most"
+holds "$scaledcopy" 'valueLocation: copies' "the copy worker follows copies"
+lacks "$(renderall --set autoscaling.enabled=true)" 'valueLocation: copies' "a ScaledObject for a copy worker not rendered"
+
+# The Secrets of storage credentials: in ingress, the workers and the copy worker, and in no other pod.
+storage_on=(--set 'secrets.storage={keys-a,keys-b}')
+for t in copy worker roles; do
+  holds "$(only "$t" "${storage_on[@]}")" 'mountPath: /etc/chitond/storage' "$t mounts the storage credentials"
+done
+got=$(renderall "${copy_on[@]}" "${storage_on[@]}" | grep -c 'name: "keys-b"' || true)
+if [ "$got" -eq 3 ]; then echo "contains: the storage Secrets in ingress, the worker and the copy worker alone"; else
+  echo "MISSING: the storage Secrets in three pods (found $got)"; fail=1
+fi
+holds "$(renderall "${storage_on[@]}" --show-only templates/configmap.yaml)" 'credentials_dir: /etc/chitond/storage' \
+  "the deployment file names the directory"
+lacks "$(renderall)" 'credentials_dir' "storage.credentials_dir with no storage Secret"
+
+# Storage: the chart creates none but the mirror's claim, and no Secret but the administrator's and the apply file's.
+with_copy=$(renderall "${all_on[@]}" "${copy_on[@]}" "${storage_on[@]}")
+got=$(grep -cx 'kind: PersistentVolumeClaim' <<<"$with_copy" || true)
+if [ "$got" -eq 1 ]; then echo "contains: the mirror's claim alone"; else
+  echo "MISSING: one PersistentVolumeClaim, the mirror's (found $got)"; fail=1
+fi
+got=$(grep -cx 'kind: Secret' <<<"$with_copy" || true)
+want=$(grep -cx 'kind: Secret' <<<"$everything" || true)
+if [ "$got" -eq "$want" ]; then echo "contains: no Secret more for the copy worker"; else
+  echo "MISSING: no Secret more for the copy worker (found $got, want $want)"; fail=1
+fi
+refuses "'extraVolumes' not allowed" "worker.extraVolumes, which the copy worker replaces" \
+  --set-json 'worker.extraVolumes=[]'
 exit $fail

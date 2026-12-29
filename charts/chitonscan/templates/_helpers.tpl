@@ -46,7 +46,9 @@ app.kubernetes.io/component: {{ .role }}
 
 {{/* The name of a Service, and of the operator's TLS Secret of a role. */}}
 {{- define "chitonscan.svc" -}}{{ printf "%s-%s" (include "chitonscan.fullname" .root) .role }}{{- end -}}
-{{- define "chitonscan.tlsSecret" -}}{{ index .root.Values.secrets.tls .role }}{{- end -}}
+{{- define "chitonscan.tlsSecret" -}}{{ index .root.Values.secrets.tls (include "chitonscan.secretsRole" .) }}{{- end -}}
+{{/* Whose database, Valkey and TLS Secrets a role reads: the copy worker has none of its own, and reads the worker's. */}}
+{{- define "chitonscan.secretsRole" -}}{{ ternary "worker" .role (eq .role "copy") }}{{- end -}}
 
 
 {{/* Where the mirror is reached from the workers. */}}
@@ -122,6 +124,9 @@ content model process a walk may have, for each slot. At the defaults it is the 
   "web" (dict
     "ingress_status_url" (printf "https://%s.%s.svc:9090/status" (include "chitonscan.svc" (dict "root" $r "role" "ingress")) $r.Release.Namespace)
     "worker_status_url" (printf "https://%s.%s.svc:9090/status" (include "chitonscan.svc" (dict "root" $r "role" "worker")) $r.Release.Namespace)) -}}
+{{- if $r.Values.secrets.storage -}}
+{{- $_ := set $own "storage" (dict "credentials_dir" "/etc/chitond/storage") -}}
+{{- end -}}
 {{- if $r.Values.config.oidc.issuer -}}
 {{- $_ := set $own "oidc" (dict "client_secret_file" "/etc/chitond/secrets/oidc/client-secret") -}}
 {{- end -}}
@@ -144,7 +149,7 @@ content model process a walk may have, for each slot. At the defaults it is the 
     secretName: {{ include "chitonscan.tlsSecret" . }}
 - name: database
   secret:
-    secretName: {{ index .root.Values.secrets.database .role }}
+    secretName: {{ index .root.Values.secrets.database (include "chitonscan.secretsRole" .) }}
     items: [{key: url, path: url}]
 - name: encryption
   secret:
@@ -152,12 +157,20 @@ content model process a walk may have, for each slot. At the defaults it is the 
     items: [{key: keys, path: keys}]
 - name: valkey
   secret:
-    secretName: {{ index .root.Values.secrets.valkey .role }}
+    secretName: {{ index .root.Values.secrets.valkey (include "chitonscan.secretsRole" .) }}
     items: [{key: password, path: password}]
 - name: s3
   secret:
     secretName: {{ .root.Values.secrets.s3 }}
     items: [{key: credentials, path: credentials}]
+{{- if and .root.Values.secrets.storage (ne .role "web") }}
+- name: storage
+  projected:
+    sources:
+      {{- range .root.Values.secrets.storage }}
+      - secret: {name: {{ . | quote }}}
+      {{- end }}
+{{- end }}
 {{- if .root.Values.config.oidc.issuer }}
 {{- if eq .role "web" }}
 - name: oidc
@@ -185,6 +198,9 @@ content model process a walk may have, for each slot. At the defaults it is the 
 - {name: encryption, mountPath: /etc/chitond/secrets/encryption, readOnly: true}
 - {name: valkey, mountPath: /etc/chitond/secrets/valkey, readOnly: true}
 - {name: s3, mountPath: /etc/chitond/secrets/s3, readOnly: true}
+{{- if and .root.Values.secrets.storage (ne .role "web") }}
+- {name: storage, mountPath: /etc/chitond/storage, readOnly: true}
+{{- end }}
 {{- if .root.Values.config.oidc.issuer }}
 {{- if eq .role "web" }}
 - {name: oidc, mountPath: /etc/chitond/secrets/oidc, readOnly: true}

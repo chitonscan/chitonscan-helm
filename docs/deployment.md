@@ -13,5 +13,7 @@ one.
   port 8080.
 - **Certificates.** Each of ingress, web, worker and the mirror reads a TLS Secret (`secrets.tls.<role>`) that the
   operator makes with any issuer.
+- **The copy worker**, run for locations on volumes (not in the diagram), reads the workers' Secrets and uses Valkey,
+  PostgreSQL, S3 and its volumes. Nothing connects to it but the kubelet, and a scraper of `/metrics` if you have one.
 - **Connections.** The arrows are the connections a network policy would need to allow, on ports that are the operator's
   to choose; [an example](examples/networkpolicy.yaml) of a policy set to adapt is not rendered by the chart.

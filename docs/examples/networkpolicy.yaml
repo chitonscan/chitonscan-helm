@@ -92,6 +92,25 @@ spec:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
       ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
 ---
+# The copy worker, rendered only with copy.extraVolumes. It takes no connections. A volume over the network is mounted by
+# the node, not by the pod, so it needs no rule here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chitonscan-copy}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: chitonscan, app.kubernetes.io/instance: chitonscan, app.kubernetes.io/component: copy}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 192.0.2.10/32}}]  # CHANGE: Valkey's address and port
+      ports: [{port: 6379}]
+    - to: [{ipBlock: {cidr: 192.0.2.20/32}}]  # CHANGE: PostgreSQL's address and port
+      ports: [{port: 5432}]
+    - to: [{ipBlock: {cidr: 192.0.2.30/32}}]  # CHANGE: the S3 service's address and port
+      ports: [{port: 443}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]  # CHANGE if the cluster's DNS differs
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: chitonscan-mirror}

@@ -25,9 +25,19 @@ worker:
   replicas: 2
   resources:
     clamd: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 3Gi}}
+# A location on a volume, which only the copy worker mounts; run.sh makes the claim, as an operator would. The storage
+# Secret is mounted as one for S3 locations is.
+copy:
+  extraVolumes:
+    - {name: archive, persistentVolumeClaim: {claimName: copy-volume}}
+  extraVolumeMounts:
+    - {name: archive, mountPath: /srv/archive}
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
 # KEDA owns the replicas. The minimum and the maximum are the same, since one node holds no more.
 autoscaling:
   enabled: true
   worker: {minReplicas: 2, maxReplicas: 2}
   ingress: {minReplicas: 1, maxReplicas: 1}
   web: {minReplicas: 1, maxReplicas: 1}
+secrets:
+  storage: [storage-keys]

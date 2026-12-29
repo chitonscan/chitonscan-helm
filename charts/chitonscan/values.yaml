@@ -91,6 +91,9 @@ secrets:
   valkey: {ingress: "", worker: "", web: ""}                  # key: password
   encryption: ""                                              # key: keys
   s3: ""                                                      # key: credentials
+  # Optional. Secrets holding the S3 keys of storage locations: each key is a file in storage.credentials_dir, so no two
+  # Secrets may have the same one. Mounted in ingress, the workers and the copy worker.
+  storage: []
   oidc: ""                                                    # key: client-secret; required when config.oidc.issuer is set
   # One TLS Secret for each role, from any issuer; keys tls.crt, tls.key and ca.crt. The certificate names the role's
   # Service (see the README for its name) and <service>.<namespace>.svc. mirror is not needed when mirror.url is set.
@@ -107,7 +110,8 @@ podLabels: {}
 podDeletionCost:
   enabled: false
 
-# Off by default. When on, the chart renders a KEDA ScaledObject for the workers, one for ingress and one for web, and
+# Off by default. When on, the chart renders a KEDA ScaledObject for the workers, one for ingress and one for web (and one
+# for the copy worker, from 0 to 1, where it is rendered), and
 # leaves `replicas` out of their Deployments, so that KEDA owns them (see README). The workers follow `demand` and ingress
 # `requestsPerSecond`, both read from ingress's /status; web follows its CPU.
 autoscaling:
@@ -157,9 +161,26 @@ worker:
   scratchSize: ""
   databaseSize: 2Gi
   tmpSize: 1Gi
-  # Volumes the operator's storage locations of kind volume use.
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+
+# The copy worker, which makes the placements on volumes. It is rendered only when extraVolumes is not empty, with one
+# replica, or none or one with autoscaling.
+copy:
+  # The volumes of the storage locations of kind volume, and where they are mounted: a location's path is under one of
+  # these. They are passed through as they are, and mounted in this pod only. The chart creates no storage.
   extraVolumes: []
   extraVolumeMounts: []
+  # Merged over the pod's security context. The volumes must be writable by user 65532: set supplementalGroups for an NFS
+  # share that a group may write, or fsGroup for a new block volume. fsGroup changes the files already on a volume.
+  podSecurityContext: {}
+  # A running copy is one task: task_timeout, 24 h, plus five minutes.
+  terminationGracePeriodSeconds: 86700
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 512Mi}
   nodeSelector: {}
   tolerations: []
   affinity: {}
