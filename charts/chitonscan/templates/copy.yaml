@@ -1,0 +1,95 @@
+{{- /* The copy worker, only where the operator gives it volumes: a volume destination needs it, and nothing else does. It
+has no Service, and one replica at most. */ -}}
+{{- if .Values.copy.extraVolumes }}
+{{- $v := .Values.copy }}
+{{- $sel := dict "root" . "role" "copy" }}
+{{- $name := printf "%s-copy" (include "chitonscan.fullname" .) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chitonscan.labels" . | nindent 4 }}
+    app.kubernetes.io/component: copy
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: 1
+  {{- end }}
+  # A volume that only one node can mount is not held by the old pod while the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "chitonscan.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chitonscan.selector" $sel | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include "chitonscan.deploymentFile" (dict "root" .) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
+      {{- /* No fsGroup: it would change the files of the operator's volumes. copy.podSecurityContext may add one. */}}
+      securityContext:
+        {{- $pod := omit (include "chitonscan.podSecurity" . | fromYaml) "fsGroup" }}
+        {{- toYaml (mustMergeOverwrite $pod (deepCopy $v.podSecurityContext)) | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: chitond
+          image: {{ include "chitonscan.image" (dict "root" . "image" .Values.images.chitond) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - {name: CHITOND_ROLE, value: copy}
+            - {name: CHITOND_CONFIG, value: /etc/chitond/config/config.yaml}
+          ports:
+            - {name: ops, containerPort: 9090}
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops, scheme: HTTPS}
+          startupProbe:
+            httpGet: {path: /healthz, port: ops, scheme: HTTPS}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            {{- include "chitonscan.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- include "chitonscan.roleMounts" $sel | nindent 12 }}
+            {{- with $v.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- include "chitonscan.roleVolumes" $sel | nindent 8 }}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+        {{- toYaml $v.extraVolumes | nindent 8 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

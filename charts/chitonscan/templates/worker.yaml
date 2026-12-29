@@ -160,9 +160,6 @@ spec:
             # The pod-deletion cost's token: the only one a pod of the release mounts.
             - {name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
             {{- end }}
-            {{- with $v.extraVolumeMounts }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
       volumes:
         {{- include "chitonscan.roleVolumes" $sel | nindent 8 }}
         - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
@@ -205,9 +202,6 @@ spec:
         {{- if .Values.config.archive.rar_command }}
         - name: rar
           {{- toYaml .Values.rar.volume | nindent 10 }}
-        {{- end }}
-        {{- with $v.extraVolumes }}
-        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with $v.nodeSelector }}
       nodeSelector:

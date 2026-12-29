@@ -12,3 +12,8 @@ Sign in, change it, enrol a second factor if the sign-in asks for one, then dele
 
 A worker that is told to stop finishes the tasks it is running first, for up to {{ .Values.worker.terminationGracePeriodSeconds }} seconds, so a
 node drain can wait that long for a busy worker.
+{{- if .Values.copy.extraVolumes }}
+
+The copy worker does the same, for up to {{ .Values.copy.terminationGracePeriodSeconds }} seconds. An upgrade starts the new one only once the old one has
+finished its running copies.
+{{- end }}

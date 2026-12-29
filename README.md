@@ -104,6 +104,7 @@ The Secrets are yours, named in `secrets`:
 | `secrets.valkey.<role>` for `ingress`, `worker` and `web` | `password` |
 | `secrets.encryption` | `keys` |
 | `secrets.s3` | `credentials` |
+| `secrets.storage`, optional: a list, for the S3 keys of storage locations | each a file of `storage.credentials_dir` |
 | `secrets.oidc`, when `config.oidc.issuer` is set | `client-secret` |
 | `secrets.tls.<role>` for `ingress`, `web`, `worker` and `mirror` (not needed when `mirror.url` is set) | `tls.crt`, `tls.key`, `ca.crt` |
 
@@ -126,6 +127,32 @@ Beyond the settings, the chart offers `extraVolumes` and `extraVolumeMounts` (fo
 `podAnnotations` and `podLabels` for every pod, and each role's `nodeSelector`, `tolerations`, `affinity` and
 `topologySpreadConstraints`.
 
+## Storage locations
+
+`secrets.storage` names Secrets of S3 keys. Each key of each Secret is a file that a location's `credentials` names, so
+no two Secrets may have the same key. Ingress, the workers and the copy worker mount them.
+
+A location on a volume needs the copy worker, which the chart runs when `copy.extraVolumes` is not empty. Give it the
+volumes and where they are mounted; a location's `path` is under one of those mounts. Only this pod mounts them, and the
+chart creates none:
+
+```yaml
+copy:
+  extraVolumes:
+    - {name: archive, persistentVolumeClaim: {claimName: archive}}
+  extraVolumeMounts:
+    - {name: archive, mountPath: /srv/archive}
+```
+
+**The volume must be writable by user `65532`.** The chart does not change the ownership of your volumes: it sets no
+`fsGroup` on this pod. `copy.podSecurityContext` is merged over the pod's security context: set `supplementalGroups` for
+an NFS share that a group may write, or `fsGroup` for a new block volume. `fsGroup` changes the files already on a
+volume: where the volume's driver supports it, Kubernetes gives every file that group, readable and writable by it, unless
+`fsGroupChangePolicy` is `OnRootMismatch` and the volume's root already matches.
+
+The copy worker has one replica at most, and its strategy is `Recreate`. An upgrade starts the new one only once the old
+one has finished its running copies, and a copy that waits longer than 15 minutes for it is held for its user.
+
 ## The pod-deletion cost
 
 Off by default (`podDeletionCost.enabled`). The worker can set `controller.kubernetes.io/pod-deletion-cost` on its own
@@ -142,7 +169,8 @@ admission policy of your own to narrow it.
 
 Off by default (`autoscaling.enabled`). When on, the chart renders a KEDA `ScaledObject` for the workers, one for
 ingress and one for web, with the minimum and maximum of `autoscaling.<role>`, and leaves `replicas` out of those three
-Deployments, so that KEDA owns them. KEDA is yours: install it first, and the cluster must serve resource metrics, which
+Deployments, so that KEDA owns them. Where the copy worker is rendered it has one too, from 0 to 1 replicas, on the
+copies waiting or running. KEDA is yours: install it first, and the cluster must serve resource metrics, which
 web's `cpu` trigger at 70% needs. The workers (target 1 for each replica) and ingress (target 200 requests a second for
 each replica) read ingress's `/status` at `https://<ingress Service>.<namespace>.svc:9090/status`, so KEDA's
 operator must be allowed to reach that port and must trust the issuer of ingress's certificate, which has to name that
@@ -166,7 +194,7 @@ name, and checks what the render must and must not contain: the worker pod's com
 token and the Role only with the pod-deletion cost, and none of what the chart
 leaves to you. It needs `helm` and `docker`. The install test, `ci/install/run.sh`, installs the chart in a kind cluster
 with the three stores, KEDA and `openssl` certificates, waits for every role, signs in as the initial administrator, scans
-the EICAR test file and a clean file through ingress, checks that KEDA reads the figures it scales on, and upgrades once;
+the EICAR test file and a clean file through ingress, checks that KEDA reads the figures it scales on, moves an upload to a volume through the copy worker, and upgrades once;
 CI runs it.
 
 ## Releases

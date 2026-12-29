@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The install test: a kind cluster, the three stores the chart does not install, the certificates as Secrets, the chart
-# installed, every role ready, and one upgrade. Run from the repository's root, after the images are built:
+# installed, every role ready, an upload moved to a volume, and one upgrade. Run from the repository's root, after the images are built:
 #   ci/install/run.sh NODE_IMAGE
 # Needs docker, kind, kubectl, helm, openssl. The images ci.local/{chitond,inspector,mirror}:ci exist in the local
 # docker, the clamav image is pulled by the cluster.
@@ -13,6 +13,8 @@ root=$(cd "$here/../.." && pwd)
 . "$here/scan.sh"
 # shellcheck source=autoscaling.sh
 . "$here/autoscaling.sh"
+# shellcheck source=copy.sh
+. "$here/copy.sh"
 
 node_image=${1:?usage: run.sh NODE_IMAGE}
 keda_version=${KEDA_VERSION:?KEDA_VERSION is the KEDA chart version}
@@ -35,7 +37,7 @@ diagnose() {
 	printf '\n---- the mirror'"'"'s logs ----\n'
 	kubectl -n "$NS" logs -l "app.kubernetes.io/component=mirror" --all-containers --tail=40 2>&1 || true
 	printf '\n---- the roles'"'"' logs ----\n'
-	for role in ingress web worker; do
+	for role in ingress web worker copy; do
 		printf '\n-- %s --\n' "$role"
 		kubectl -n "$NS" logs -l "app.kubernetes.io/component=$role" --all-containers --tail=30 2>&1 || true
 	done
@@ -110,6 +112,8 @@ k create secret generic db-admin \
 for r in ingress worker web; do k create secret generic "vk-$r" --from-literal=password="$vk_pass"; done
 k create secret generic encryption --from-literal=keys="1:$(head -c 32 /dev/urandom | base64)"
 k create secret generic s3 --from-literal=credentials='{"accessKey":"chitonscan","secretKey":"chitonscan-test-secret"}'
+k create secret generic storage-keys --from-literal=keys='{"accessKey":"chitonscan","secretKey":"chitonscan-test-secret"}'
+make_copy_volume
 
 # One certificate authority made here, and a certificate from it for each role, each kept as a Secret with the
 # authority's certificate as ca.crt: what an operator with any issuer ends with.
@@ -239,6 +243,9 @@ scan_through_release
 
 step 'autoscaling'
 autoscaling_checks
+
+step 'a move to a volume, through the copy worker'
+move_to_volume
 
 step 'upgrade; every role is ready again and the initial-admin Secret is unchanged'
 helm upgrade "$REL" "$chart" --namespace "$NS" "${helm_values[@]}" --set podAnnotations.ci/upgrade=yes --timeout 10m

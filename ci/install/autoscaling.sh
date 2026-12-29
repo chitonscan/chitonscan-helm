@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The autoscaling part of the install test: KEDA is installed from a chart whose checksum is checked, and once the release
-# runs, its three ScaledObjects are Ready, their HPAs exist, KEDA has read the workers' and ingress's figures from
-# ingress's /status over TLS, and the figures are in /status as the code reports them. Sourced by run.sh after scan.sh;
+# runs, its four ScaledObjects are Ready, their HPAs exist, KEDA has read the workers', ingress's and the copy worker's
+# figures from ingress's /status over TLS, and the figures are in /status as the code reports them. Sourced by run.sh after scan.sh;
 # it uses its helpers, and $work, $token and $here.
 
 # shellcheck disable=SC2154 # $work, $here and $token are run.sh's and scan.sh's
@@ -21,7 +21,9 @@ install_keda() {
 scaledobject_ready() {
 	[ "$(k get scaledobject "$FULL-$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
 }
-scaledobjects_ready() { scaledobject_ready worker && scaledobject_ready ingress && scaledobject_ready web; }
+scaledobjects_ready() {
+	scaledobject_ready worker && scaledobject_ready ingress && scaledobject_ready web && scaledobject_ready copy
+}
 
 # keda_value ROLE: KEDA's reading of the role's figure, as the external metrics API gives it, left in $reading.
 keda_value() {
@@ -34,14 +36,15 @@ keda_value() {
 }
 worker_read() { keda_value worker; }
 ingress_read() { keda_value ingress; }
+copy_read() { keda_value copy; }
 
-# status_numbers: ingress's own /status, through the port-forward to its ops port, has all three figures as numbers.
+# status_numbers: ingress's own /status, through the port-forward to its ops port, has all the figures as numbers.
 status_call() {
 	curl -sS --max-time 20 --cacert "$work/ca.crt" \
 		--connect-to "$FULL-ingress.$NS.svc:9090:127.0.0.1:$ops_port" "https://$FULL-ingress.$NS.svc:9090/status"
 }
 status_numbers() {
-	status_call | jq -e '[.queue.waiting, .queue.running, .queue.oldestWaitSeconds, .demand, .requestsPerSecond] | all(type == "number")' \
+	status_call | jq -e '[.queue.waiting, .queue.running, .queue.oldestWaitSeconds, .demand, .copies, .requestsPerSecond] | all(type == "number")' \
 		>/dev/null
 }
 # traffic_seen: some requests have been counted: a clean file is sent to ingress, and /status reports a rate above zero.
@@ -58,18 +61,20 @@ autoscaling_checks() {
 	kubectl -n "$NS" port-forward "svc/$FULL-ingress" "$ops_port:9090" >"$work/forward-ops.log" 2>&1 &
 	forwards+=($!)
 	until_ok 60 'ingress answers on its ops port through its port-forward' status_numbers
-	step 'the three ScaledObjects are Ready, with an HPA each'
+	step 'the four ScaledObjects are Ready, with an HPA each'
 	until_ok 300 'the ScaledObjects are Ready' scaledobjects_ready
-	for r in worker ingress web; do
+	for r in worker ingress web copy; do
 		k get hpa "keda-hpa-$FULL-$r" >/dev/null || fail "no HPA for the $r ScaledObject"
 	done
 	step "ingress's /status has the figures, and counts the requests"
 	until_ok 60 'a request rate above zero in ingress /status' traffic_seen
-	step "KEDA reads the workers' and ingress's figures from /status over TLS"
+	step "KEDA reads the workers', ingress's and the copy worker's figures from /status over TLS"
 	until_ok 180 "KEDA reads the workers' demand" worker_read
 	printf 'KEDA reads demand %s\n' "$reading"
 	until_ok 180 "KEDA reads ingress's requestsPerSecond" ingress_read
 	printf 'KEDA reads requestsPerSecond %s\n' "$reading"
+	until_ok 180 "KEDA reads the copy worker's copies" copy_read
+	printf 'KEDA reads copies %s\n' "$reading"
 	forward_stop
 }
 
